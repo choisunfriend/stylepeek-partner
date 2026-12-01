@@ -1,10 +1,10 @@
 /* ==========================================================================
  * partner.js (2026-12-01) — 판매자 앱(Stylepeek Partner) 전용 · 앱 안에서만 동작
  *   · 오른쪽 위 「판매자」 버튼 → 판매자 로그인(입점 신청 때 만든 이메일·비밀번호)
- *   · 로그인하면 이 폰을 알림 받을 기기로 등록 → 입점 승인·거절, 새 예약, 예약 취소 알림
+ *   · 로그인하면 이 폰을 알림 받을 기기로 등록 → 입점 승인·거절, 새 예약, 예약 취소, 판매 알림
  *   · 「관리자 페이지 열기」 → 브라우저로 쇼핑몰 관리자 화면(미용실·스타일·예약 관리)
  *   서버: tryon-marketplace  POST /api/seller/login · POST/DELETE /api/seller/push
- *   토큰(30일)은 앱 저장소(Preferences)에 보관 — 만료되면 다시 로그인
+ *   토큰(30일)은 앱 저장소(Preferences)에 보관 — 앱을 열 때 15일 아래로 남았으면 서버가 새 30일 토큰을 줌(자동 연장)
  * ========================================================================== */
 (function () {
   'use strict';
@@ -51,7 +51,7 @@
     PN.addListener('pushNotificationActionPerformed', function (a) {
       var d = (a && a.notification && a.notification.data) || {};
       onReview(d);
-      openAdmin(d.kind === 'booking' || d.kind === 'booking-cancel' ? '/admin/bookings' : '/admin');
+      openAdmin(d.kind === 'booking' || d.kind === 'booking-cancel' ? '/admin/bookings' : d.kind === 'sale' ? '/admin/settlements' : '/admin');
     });
   }
   function startPush() {
@@ -70,6 +70,7 @@
     if (!state.token || !state.pushToken) return;
     api('/api/seller/push', 'POST', { token: state.pushToken, platform: PLATFORM }, true).then(function (r) {
       if (r.status === 401) logout(true);   // 토큰 만료 → 다시 로그인
+      else if (r.ok && r.data && r.data.token) { state.token = r.data.token; pset(KEY, state.token); }   // 자동 연장(15일 남으면 새 30일)
     }).catch(function () {});
   }
 
