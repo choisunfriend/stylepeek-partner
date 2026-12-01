@@ -1,6 +1,7 @@
 /* ==========================================================================
  * partner.js (2026-12-01) — 판매자 앱(Stylepeek Partner) 전용 · 앱 안에서만 동작
- *   · 오른쪽 위 「판매자」 버튼 → 판매자 로그인(입점 신청 때 만든 이메일·비밀번호)
+ *   · (2026-12-01) 화면에 늘 떠 있던 「판매자 로그인」 버튼은 없앰 — 쇼핑몰 안 「판매자 로그인」 링크를 누르면
+ *     쇼핑몰이 { type: "gyeol-partner-login" } 을 보내고, 여기서 로그인 창을 엶(입점 신청 때 만든 이메일·비밀번호)
  *   · 로그인하면 이 폰을 알림 받을 기기로 등록 → 입점 승인·거절, 새 예약, 예약 취소, 판매 알림
  *   · 「관리자 페이지 열기」 → 브라우저로 쇼핑몰 관리자 화면(미용실·스타일·예약 관리)
  *   서버: tryon-marketplace  POST /api/seller/login · POST/DELETE /api/seller/push
@@ -100,7 +101,7 @@
   }
 
   /* ---------- 화면 ---------- */
-  var chip, sheet;
+  var sheet;
   function css() {
     if (document.getElementById('partnerCss')) return;
     var s = document.createElement('style'); s.id = 'partnerCss';
@@ -128,13 +129,6 @@
 
   function render() {
     css();
-    if (!chip) {
-      chip = document.createElement('button'); chip.id = 'partnerChip'; chip.type = 'button';
-      chip.addEventListener('click', openSheet);
-      document.body.appendChild(chip);
-    }
-    chip.className = state.token ? 'on' : '';
-    chip.textContent = state.token ? (state.status === 'pending' ? T('심사 중', 'Under review') : T('판매자 ✓', 'Partner ✓')) : T('판매자 로그인', 'Partner sign-in');
     if (sheet && sheet.style.display === 'flex') drawSheet();
   }
   function openSheet() {
@@ -181,11 +175,39 @@
     }
   }
 
+  /* ---------- 쇼핑몰(iframe) 연결 ---------- */
+  // 쇼핑몰 iframe 에 「판매자 앱 안」이라고 알려 줌 → 쇼핑몰의 「판매자 로그인」이 이 앱 로그인 창을 엶
+  var MK_ORIGIN = new URL(MK).origin;
+  function announce(f) {
+    try { if (f.contentWindow && String(f.src).indexOf(MK_ORIGIN) === 0) f.contentWindow.postMessage({ type: 'gyeol-partner-app' }, MK_ORIGIN); } catch (e) {}
+  }
+  function watchFrames() {
+    var seen = typeof WeakSet === 'function' ? new WeakSet() : null;
+    var scan = function () {
+      var fs = document.getElementsByTagName('iframe');
+      for (var i = 0; i < fs.length; i++) {
+        var f = fs[i];
+        if (seen && seen.has(f)) continue;
+        if (seen) seen.add(f);
+        f.addEventListener('load', function (ev) { var t = ev.currentTarget; announce(t); setTimeout(function () { announce(t); }, 1500); });
+        announce(f);
+      }
+    };
+    scan();
+    new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+  }
+  window.addEventListener('message', function (e) {
+    if (e.origin !== MK_ORIGIN) return;
+    var d = e.data;
+    if (d && typeof d === 'object' && d.type === 'gyeol-partner-login') openSheet();
+  });
+
   /* ---------- 시작 ---------- */
   function boot() {
     Promise.all([pget(KEY), pget(KEY_EMAIL), pget(KEY_PUSH), pget(KEY_STATUS)]).then(function (v) {
       state.token = v[0]; state.email = v[1] || ''; state.pushToken = v[2]; state.status = v[3];
       render();
+      watchFrames();
       if (state.token) startPush();   // 등록 → registration 이벤트 → 서버에 다시 알림(만료면 401 → 로그아웃)
     });
   }
