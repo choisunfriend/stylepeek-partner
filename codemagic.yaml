@@ -1,0 +1,41 @@
+# Codemagic — 판매자 앱(Stylepeek Partner) 안드로이드 APK
+# 준비(한 번):
+#  1) Codemagic → Team settings → Code signing identities → Android keystores → 키스토어 업로드, 이름(Reference)을 'stylepeek_partner_keystore' 로
+#  2) 이 저장소 android/app/google-services.json (Firebase 콘솔에서 받은 파일) 올리기
+# 실행: Start new build → "Stylepeek Partner APK" · 결과(Artifacts): app-release.apk → 웹페이지(stylepeek-support)에 올려 다운로드 링크
+workflows:
+  partner-apk:
+    name: Stylepeek Partner APK
+    instance_type: linux_x2
+    max_build_duration: 45
+    environment:
+      node: 20
+      java: 21
+      android_signing:
+        - stylepeek_partner_keystore
+      vars:
+        WEB_REPO: https://github.com/choisunfriend/haircut-helper-360shot.git
+    triggering:
+      events: []        # 수동 실행
+    scripts:
+      - name: 360shot 가져오기
+        script: git clone --depth 1 "$WEB_REPO" ../haircut-helper-360shot
+      - name: 패키지 설치
+        script: npm ci
+      - name: www 만들기
+        script: node scripts/prepare-www.mjs ../haircut-helper-360shot
+      - name: google-services.json 확인
+        script: |
+          if [ ! -s android/app/google-services.json ]; then
+            echo "⚠ android/app/google-services.json 이 없음 — 푸시 알림 없이 빌드됩니다"
+          fi
+      - name: Capacitor 동기화
+        script: npx cap sync android
+      - name: APK 빌드
+        script: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease
+          ls -la app/build/outputs/apk/release/
+    artifacts:
+      - android/app/build/outputs/apk/release/*.apk

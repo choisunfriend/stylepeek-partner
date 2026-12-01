@@ -1,0 +1,14 @@
+{
+	"appId": "com.ylcompany.stylepeek.partner",
+	"appName": "Stylepeek Partner",
+	"webDir": "www",
+	"plugins": {
+		"PushNotifications": {
+			"presentationOptions": [
+				"badge",
+				"sound",
+				"alert"
+			]
+		}
+	}
+}
