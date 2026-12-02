@@ -30,7 +30,7 @@
   // (2026-12-03) 10분 동안 안 쓰면 로그아웃(예전: 잠금만) — 판매자 앱 + 쇼핑몰·지도(iframe) 로그인까지 같이 풀림
   //   앱을 켜 둔 채 10분(30초마다 확인) · 백그라운드/앱 종료 뒤 10분 지나 다시 열 때 모두 해당
   //   이 폰 푸시 등록은 서버에서 지우지 않음 → 로그아웃돼 있어도 예약·판매 알림은 계속 옴(「로그아웃」 버튼은 알림까지 해제)
-  //   쇼핑몰·지도 안의 터치는 앱에서 보이지 않음 → iframe 으로 포커스가 들어갈 때·쇼핑몰이 보내는 메시지(gyeol-activity 포함)를 사용으로 셈
+  //   「사용」 = 앱 화면 터치 + 쇼핑몰·지도 안에서 쓴 것(쇼핑몰이 30초마다 gyeol-activity 를 보냄) → 어디서 쓰든 앱·쇼핑몰 둘 다 로그인 유지
   var IDLE_MS = 10 * 60 * 1000, KEY_SEEN = 'partner_last_active', lastActive = Date.now();
   function markActive() { lastActive = Date.now(); if (state.token) pset(KEY_SEEN, String(lastActive)); }
   function idleTooLong(v) { var t = Number(v || 0); return !t || Date.now() - t > IDLE_MS; }
@@ -322,7 +322,7 @@
   function announce(f) {
     try { if (f.contentWindow && String(f.src).indexOf(MK_ORIGIN) === 0) f.contentWindow.postMessage({ type: 'gyeol-partner-app' }, MK_ORIGIN); } catch (e) {}
   }
-  // (2026-12-03) 쇼핑몰·지도 iframe 로그아웃 — 「토큰 없음」을 알리고 다시 불러옴(다시 열리면 gyeol-auth-get → null)
+  // (2026-12-03) 쇼핑몰·지도 iframe 로그아웃 — { type:'gyeol-auth', token:null } → 쇼핑몰이 바로 로그아웃 상태로
   function logoutShopFrames() {
     shopLoggedOut = false;
     var fs = document.getElementsByTagName('iframe');
@@ -330,7 +330,6 @@
       var f = fs[i];
       if (String(f.src).indexOf(MK_ORIGIN) !== 0) continue;
       try { f.contentWindow.postMessage({ type: 'gyeol-auth', token: null }, MK_ORIGIN); } catch (e) {}
-      try { f.src = f.src; } catch (e) {}
     }
   }
   function watchFrames() {
