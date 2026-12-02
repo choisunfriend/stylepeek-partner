@@ -27,11 +27,12 @@
   var T = function (k, e) { return ko ? k : e; };
 
   var state = { token: null, email: '', status: null, pushToken: null, kinds: null, pushOn: false, locked: false };
-  // (2026-12-02) 10분 동안 안 쓰면 잠금 — 다시 쓰려면 비밀번호를 한 번 더 입력
-  //   진짜 로그아웃(서버에서 이 폰 알림 해제)은 하지 않음 → 잠겨 있어도 예약·판매 푸시는 계속 옴
-  //   앱을 닫거나 백그라운드로 보낸 시각을 저장해 두고, 다시 열 때 10분이 지났으면 잠금
-  var IDLE_MS = 10 * 60 * 1000, KEY_SEEN = 'partner_last_active';
-  function markActive() { if (state.token && !state.locked) pset(KEY_SEEN, String(Date.now())); }
+  // (2026-12-03) 10분 동안 안 쓰면 로그아웃(예전: 잠금만) — 판매자 앱 + 쇼핑몰·지도(iframe) 로그인까지 같이 풀림
+  //   앱을 켜 둔 채 10분(30초마다 확인) · 백그라운드/앱 종료 뒤 10분 지나 다시 열 때 모두 해당
+  //   이 폰 푸시 등록은 서버에서 지우지 않음 → 로그아웃돼 있어도 예약·판매 알림은 계속 옴(「로그아웃」 버튼은 알림까지 해제)
+  //   쇼핑몰·지도 안의 터치는 앱에서 보이지 않음 → iframe 으로 포커스가 들어갈 때·쇼핑몰이 보내는 메시지(gyeol-activity 포함)를 사용으로 셈
+  var IDLE_MS = 10 * 60 * 1000, KEY_SEEN = 'partner_last_active', lastActive = Date.now();
+  function markActive() { lastActive = Date.now(); if (state.token) pset(KEY_SEEN, String(lastActive)); }
   function idleTooLong(v) { var t = Number(v || 0); return !t || Date.now() - t > IDLE_MS; }
 
   function pget(k) { return P.Preferences ? P.Preferences.get({ key: k }).then(function (r) { return (r && r.value) || null; }) : Promise.resolve(null); }
@@ -104,12 +105,31 @@
     var done = function () {
       state.token = null; state.status = null; state.kinds = null; state.pushOn = false; state.locked = false;
       pset(KEY_SEEN, null); pset(KEY, null); pset('partner_customer_token', null); pset(KEY_STATUS, null); pset(KEY_KINDS, null);
+      logoutShopFrames();
       showHome();
       if (expired) toast(T('로그인이 만료되었어요. 다시 로그인해 주세요.', 'Your sign-in expired. Please sign in again.'));
     };
     if (!expired && t && state.token) api('/api/seller/push', 'DELETE', { token: t }, true).then(done, done);
     else done();
   }
+  // (2026-12-03) 10분 미사용 로그아웃 — 앱 토큰·쇼핑몰 손님 토큰 삭제 + 쇼핑몰·지도 iframe 로그아웃
+  //   푸시 해제(DELETE)는 하지 않음 → 알림은 계속 받음. 이메일은 남겨 두어 다시 로그인할 때 비밀번호만 입력
+  function idleLogout() {
+    if (!state.token) return;
+    state.token = null; state.status = null; state.kinds = null; state.pushOn = false; state.locked = false;
+    pset(KEY_SEEN, null); pset(KEY, null); pset(KEY_CTOKEN, null); pset(KEY_STATUS, null); pset(KEY_KINDS, null);
+    logoutShopFrames();
+    showHome();
+    toast(T('10분 동안 사용하지 않아 로그아웃되었어요. 다시 로그인해 주세요.', 'Signed out after 10 minutes of inactivity. Please sign in again.'));
+  }
+  function checkIdle() {
+    if (!state.token) return Promise.resolve();
+    return pget(KEY_SEEN).then(function (seen) {
+      var t = Math.max(Number(seen || 0), lastActive);
+      if (Date.now() - t > IDLE_MS) idleLogout();
+    });
+  }
+
   // (2026-12-02) 관리자 페이지 자동 로그인 — 앱 로그인으로 1회용 입장권을 받아 브라우저로 엶(/api/seller/handoff)
   //   입장권을 못 받으면(오프라인·만료 등) 예전처럼 관리자 주소를 그대로 엶(브라우저에서 로그인)
   function openUrl(url) {
@@ -270,21 +290,22 @@
     b.setAttribute('role', 'button');
     b.addEventListener('click', showHome);
   }
-  // 쓰는 중이면 1분마다 「마지막 사용」 갱신 · 백그라운드로 갈 때 저장 · 돌아왔을 때 10분 지났으면 잠금
+  // 쓰는 중이면 「마지막 사용」 갱신(저장은 최대 1분에 한 번) · 30초마다 10분 지났는지 확인 · 백그라운드에서 돌아왔을 때도 확인
   function wireIdle() {
-    ['pointerdown', 'keydown'].forEach(function (ev) {
-      document.addEventListener(ev, function () {
-        var n = Date.now(); if (n - (wireIdle._t || 0) > 60000) { wireIdle._t = n; markActive(); }
-      }, true);
-    });
+    var touch = function () {
+      var n = Date.now(); lastActive = n;
+      if (n - (wireIdle._t || 0) > 60000) { wireIdle._t = n; markActive(); }
+    };
+    ['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(function (ev) { document.addEventListener(ev, touch, { capture: true, passive: true }); });
+    // 쇼핑몰·지도(iframe)를 누르면 앱 창이 blur 됨 → 사용으로 셈
+    window.addEventListener('blur', function () { if (document.activeElement && document.activeElement.tagName === 'IFRAME') touch(); });
+    wireIdle.touch = touch;
+    setInterval(checkIdle, 30000);
     if (!P.App) return;
     P.App.addListener('appStateChange', function (st) {
       if (!state.token) return;
       if (!st.isActive) { markActive(); return; }
-      pget(KEY_SEEN).then(function (seen) {
-        if (!state.locked && idleTooLong(seen)) { state.locked = true; showHome(); }
-        else markActive();
-      });
+      checkIdle().then(function () { if (state.token) markActive(); });
     });
   }
   // 안드로이드 뒤로 버튼 — 홈이 아니면 홈으로, 홈이면 앱 닫기
@@ -300,6 +321,17 @@
   // 쇼핑몰 iframe 에 「판매자 앱 안」이라고 알려 줌 → 쇼핑몰의 「판매자 로그인」이 이 앱 홈을 엶
   function announce(f) {
     try { if (f.contentWindow && String(f.src).indexOf(MK_ORIGIN) === 0) f.contentWindow.postMessage({ type: 'gyeol-partner-app' }, MK_ORIGIN); } catch (e) {}
+  }
+  // (2026-12-03) 쇼핑몰·지도 iframe 로그아웃 — 「토큰 없음」을 알리고 다시 불러옴(다시 열리면 gyeol-auth-get → null)
+  function logoutShopFrames() {
+    shopLoggedOut = false;
+    var fs = document.getElementsByTagName('iframe');
+    for (var i = 0; i < fs.length; i++) {
+      var f = fs[i];
+      if (String(f.src).indexOf(MK_ORIGIN) !== 0) continue;
+      try { f.contentWindow.postMessage({ type: 'gyeol-auth', token: null }, MK_ORIGIN); } catch (e) {}
+      try { f.src = f.src; } catch (e) {}
+    }
   }
   function watchFrames() {
     var seen = typeof WeakSet === 'function' ? new WeakSet() : null;
@@ -337,6 +369,8 @@
     if (e.origin !== MK_ORIGIN) return;
     var d = e.data;
     if (!d || typeof d !== 'object') return;
+    if (wireIdle.touch) wireIdle.touch();   // 쇼핑몰에서 온 메시지 = 사용 중
+    if (d.type === 'gyeol-activity') return;
     if (d.type === 'gyeol-partner-login') { showHome(); return; }
     if (d.type === 'gyeol-auth-get') {
       customerToken().then(function (t) { replyShop(e.source, { type: 'gyeol-auth', token: t }); });
@@ -368,7 +402,11 @@
       state.token = v[0]; state.email = v[1] || ''; state.pushToken = v[2]; state.status = v[3];
       try { state.kinds = v[4] ? JSON.parse(v[4]) : null; } catch (e) { state.kinds = null; }
       return pget(KEY_SEEN).then(function (seen) {
-        if (state.token && idleTooLong(seen)) state.locked = true;
+        if (state.token && idleTooLong(seen)) {   // 앱을 닫아 둔 지 10분 넘음 → 로그아웃(푸시 등록은 유지)
+          state.token = null; state.status = null; state.kinds = null;
+          pset(KEY, null); pset(KEY_CTOKEN, null); pset(KEY_STATUS, null); pset(KEY_KINDS, null); pset(KEY_SEEN, null);
+          setTimeout(function () { toast(T('10분 동안 사용하지 않아 로그아웃되었어요. 다시 로그인해 주세요.', 'Signed out after 10 minutes of inactivity. Please sign in again.')); }, 300);
+        }
       });
     }).then(function () {
       showHome();
