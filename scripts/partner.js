@@ -1,11 +1,17 @@
 /* ==========================================================================
- * partner.js (2026-12-01) — 판매자 앱(Stylepeek Partner) 전용 · 앱 안에서만 동작
- *   · (2026-12-01) 화면에 늘 떠 있던 「판매자 로그인」 버튼은 없앰 — 쇼핑몰 안 「판매자 로그인」 링크를 누르면
- *     쇼핑몰이 { type: "gyeol-partner-login" } 을 보내고, 여기서 로그인 창을 엶(입점 신청 때 만든 이메일·비밀번호)
- *   · 로그인하면 이 폰을 알림 받을 기기로 등록 → 입점 승인·거절, 새 예약, 예약 취소, 판매 알림
- *   · 「관리자 페이지 열기」 → 브라우저로 쇼핑몰 관리자 화면(미용실·스타일·예약 관리)
+ * partner.js — 판매자 앱(Stylepeek Partner) 전용 · 앱 안에서만 동작
+ *
+ * (2026-12-02) 판매자 첫 화면(홈) — 앱을 열면 손님 화면 대신 판매자 홈이 먼저 나옴
+ *   · 로그인 전: 판매자 로그인 · 입점 신청
+ *   · 로그인 후: 알림 상태 · 업종별 기능
+ *       미용실 — 새 헤어스타일 만들기(촬영 → 3D → 「미용실에 올리기」) · 예약 관리 · 미용실·스타일 관리
+ *       옷가게 — 주문·판매 · 상품 관리 · 정산
+ *       (업종은 로그인 때 서버가 kinds{salon,shop} 로 알려 줌 · 아직 등록한 매장이 없으면 둘 다 보여 줌)
+ *   · 헤어스타일 만드는 화면에서 위쪽 「Today's Stylepeek」 글자나 안드로이드 뒤로 버튼 → 홈으로
+ *   · 쇼핑몰 안 「판매자 로그인」 링크(gyeol-partner-login) → 홈으로
+ * (2026-12-01) 로그인하면 이 폰을 알림 받을 기기로 등록 → 입점 승인·거절, 새 예약, 예약 취소, 판매 알림
  *   서버: tryon-marketplace  POST /api/seller/login · POST/DELETE /api/seller/push
- *   토큰(30일)은 앱 저장소(Preferences)에 보관 — 앱을 열 때 15일 아래로 남았으면 서버가 새 30일 토큰을 줌(자동 연장)
+ *   토큰(30일)은 앱 저장소(Preferences)에 보관 — 15일 아래로 남으면 서버가 새 30일 토큰을 줌(자동 연장)
  * ========================================================================== */
 (function () {
   'use strict';
@@ -13,12 +19,13 @@
   if (!C || !C.isNativePlatform || !C.isNativePlatform()) return;
   var P = C.Plugins || {};
   var MK = 'https://tryon-marketplace-web.choisunfriend.workers.dev';
-  var KEY = 'partner_token', KEY_EMAIL = 'partner_email', KEY_PUSH = 'partner_push_token', KEY_STATUS = 'partner_status';
+  var MK_ORIGIN = new URL(MK).origin;
+  var KEY = 'partner_token', KEY_EMAIL = 'partner_email', KEY_PUSH = 'partner_push_token', KEY_STATUS = 'partner_status', KEY_KINDS = 'partner_kinds';
   var PLATFORM = (C.getPlatform && C.getPlatform()) || 'android';
   var ko = (navigator.language || 'ko').toLowerCase().indexOf('ko') === 0;
   var T = function (k, e) { return ko ? k : e; };
 
-  var state = { token: null, email: '', status: null, pushToken: null };
+  var state = { token: null, email: '', status: null, pushToken: null, kinds: null, pushOn: false };
 
   function pget(k) { return P.Preferences ? P.Preferences.get({ key: k }).then(function (r) { return (r && r.value) || null; }) : Promise.resolve(null); }
   function pset(k, v) { return P.Preferences ? (v ? P.Preferences.set({ key: k, value: v }) : P.Preferences.remove({ key: k })) : Promise.resolve(); }
@@ -42,17 +49,17 @@
       pset(KEY_PUSH, t.value);
       sendPushToken();
     });
-    PN.addListener('registrationError', function (e) { console.warn('[partner] push', e); });
-    // 알림을 눌러서 앱이 열리면 → 관리자 화면(예약이면 예약 화면)
+    PN.addListener('registrationError', function (e) { console.warn('[partner] push', e); state.pushOn = false; drawHome(); });
     // 승인 알림이 오면 「심사 중」 → 승인 상태로
     var onReview = function (d) {
-      if (d && d.kind === 'review' && d.decision === 'approve' && state.status === 'pending') { state.status = 'active'; pset(KEY_STATUS, 'active'); render(); }
+      if (d && d.kind === 'review' && d.decision === 'approve' && state.status === 'pending') { state.status = 'active'; pset(KEY_STATUS, 'active'); drawHome(); }
     };
     PN.addListener('pushNotificationReceived', function (n) { onReview(n && n.data); });
+    // 알림을 눌러서 앱이 열리면 → 관리자 화면(예약이면 예약 화면, 판매면 주문 화면)
     PN.addListener('pushNotificationActionPerformed', function (a) {
       var d = (a && a.notification && a.notification.data) || {};
       onReview(d);
-      openAdmin(d.kind === 'booking' || d.kind === 'booking-cancel' ? '/admin/bookings' : d.kind === 'sale' ? '/admin/settlements' : '/admin');
+      openAdmin(d.kind === 'booking' || d.kind === 'booking-cancel' ? '/admin/bookings' : d.kind === 'sale' ? '/admin/orders' : '/admin');
     });
   }
   function startPush() {
@@ -64,14 +71,15 @@
       return PN.requestPermissions();
     }).then(function (p) {
       if (p.receive === 'granted') PN.register();
-      else toast(T('알림이 꺼져 있어요. 휴대폰 설정에서 Stylepeek Partner 알림을 켜 주세요.', 'Notifications are off. Turn them on in phone settings.'));
+      else { state.pushOn = false; drawHome(); toast(T('알림이 꺼져 있어요. 휴대폰 설정에서 Stylepeek Partner 알림을 켜 주세요.', 'Notifications are off. Turn them on in phone settings.')); }
     }).catch(function (e) { console.warn('[partner] push perm', e); });
   }
   function sendPushToken() {
     if (!state.token || !state.pushToken) return;
     api('/api/seller/push', 'POST', { token: state.pushToken, platform: PLATFORM }, true).then(function (r) {
-      if (r.status === 401) logout(true);   // 토큰 만료 → 다시 로그인
-      else if (r.ok && r.data && r.data.token) { state.token = r.data.token; pset(KEY, state.token); }   // 자동 연장(15일 남으면 새 30일)
+      if (r.status === 401) { logout(true); return; }   // 토큰 만료 → 다시 로그인
+      if (r.ok) { state.pushOn = true; drawHome(); }
+      if (r.ok && r.data && r.data.token) { state.token = r.data.token; pset(KEY, state.token); }   // 자동 연장
     }).catch(function () {});
   }
 
@@ -80,16 +88,17 @@
     return api('/api/seller/login', 'POST', { email: email, password: password }, false).then(function (r) {
       if (!r.ok || !r.data.success || !r.data.token) throw new Error(r.data.error || T('로그인하지 못했어요', "Couldn't sign in"));
       state.token = r.data.token; state.email = email; state.status = r.data.status || 'active';
-      return Promise.all([pset(KEY, state.token), pset(KEY_EMAIL, email), pset(KEY_STATUS, state.status)]);
-    }).then(function () { startPush(); render(); });
+      state.kinds = r.data.kinds || null;
+      return Promise.all([pset(KEY, state.token), pset(KEY_EMAIL, email), pset(KEY_STATUS, state.status), pset(KEY_KINDS, state.kinds ? JSON.stringify(state.kinds) : null)]);
+    }).then(function () { startPush(); drawHome(); });
   }
   function logout(expired) {
     var t = state.pushToken;
     var done = function () {
-      state.token = null; state.status = null;
-      pset(KEY, null); pset(KEY_STATUS, null);
-      render();
-      if (expired) { toast(T('로그인이 만료되었어요. 다시 로그인해 주세요.', 'Your sign-in expired. Please sign in again.')); openSheet(); }
+      state.token = null; state.status = null; state.kinds = null; state.pushOn = false;
+      pset(KEY, null); pset(KEY_STATUS, null); pset(KEY_KINDS, null);
+      showHome();
+      if (expired) toast(T('로그인이 만료되었어요. 다시 로그인해 주세요.', 'Your sign-in expired. Please sign in again.'));
     };
     if (!expired && t && state.token) api('/api/seller/push', 'DELETE', { token: t }, true).then(done, done);
     else done();
@@ -101,83 +110,165 @@
   }
 
   /* ---------- 화면 ---------- */
-  var sheet;
   function css() {
     if (document.getElementById('partnerCss')) return;
     var s = document.createElement('style'); s.id = 'partnerCss';
     s.textContent =
-      '#partnerChip{position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);right:10px;z-index:9400;padding:7px 12px;border-radius:999px;border:none;' +
-      'background:#302D29;color:#fff;font:600 12px/1.2 -apple-system,system-ui,sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.18);}' +
-      '#partnerChip.on{background:#C98B4F;}' +
-      '#partnerSheet{position:fixed;inset:0;z-index:9600;background:rgba(27,24,22,.55);display:none;align-items:flex-end;justify-content:center;}' +
-      '#partnerSheet .ps{width:100%;max-width:460px;background:#FBF8F4;color:#1E1A16;border-radius:18px 18px 0 0;padding:20px 18px calc(env(safe-area-inset-bottom,0px) + 18px);font-family:-apple-system,system-ui,sans-serif;}' +
-      '#partnerSheet h3{margin:0 0 4px;font-size:18px;} #partnerSheet p{margin:4px 0 12px;font-size:13px;color:#6E645B;line-height:1.5;}' +
-      '#partnerSheet input{width:100%;box-sizing:border-box;height:44px;margin:0 0 8px;padding:0 12px;border:1px solid #E2D6C8;border-radius:10px;font-size:15px;background:#fff;}' +
-      '#partnerSheet button{width:100%;height:44px;margin-top:6px;border-radius:10px;border:1px solid #302D29;background:#fff;color:#302D29;font-size:15px;font-weight:600;}' +
-      '#partnerSheet button.pri{background:#302D29;color:#fff;} #partnerSheet .err{color:#B3261E;font-size:13px;min-height:18px;}' +
-      '#partnerSheet .row{display:flex;gap:8px;} #partnerSheet .row button{flex:1;} #partnerSheet a{color:#8C5A2B;}' +
-      '#partnerToast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 80px);transform:translateX(-50%);z-index:9700;max-width:86%;padding:10px 14px;border-radius:10px;background:rgba(30,25,21,.92);color:#fff;font:13px/1.4 system-ui,sans-serif;display:none;}';
+      '#partnerHome{position:fixed;inset:0;z-index:9500;background:#FBF8F4;color:#1E1A16;overflow-y:auto;-webkit-overflow-scrolling:touch;' +
+      'font-family:-apple-system,system-ui,"Noto Sans KR",sans-serif;padding:calc(env(safe-area-inset-top,0px) + 22px) 18px calc(env(safe-area-inset-bottom,0px) + 28px);box-sizing:border-box;}' +
+      '#partnerHome[hidden]{display:none;}' +
+      '#partnerHome .ph{max-width:480px;margin:0 auto;}' +
+      '#partnerHome .brand{font:700 24px/1.2 Georgia,"Times New Roman",serif;margin:0;}' +
+      '#partnerHome .sub{margin:4px 0 18px;font-size:13px;color:#7A6F66;}' +
+      '#partnerHome .card{background:#fff;border:1px solid #E9DFD3;border-radius:16px;padding:16px;margin:0 0 12px;}' +
+      '#partnerHome h3{margin:0 0 4px;font-size:16px;} #partnerHome p{margin:2px 0 10px;font-size:13px;color:#6E645B;line-height:1.5;}' +
+      '#partnerHome .who{display:flex;align-items:center;justify-content:space-between;gap:8px;}' +
+      '#partnerHome .who b{font-size:15px;word-break:break-all;}' +
+      '#partnerHome .chip{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600;background:#EFE7DC;color:#6E645B;white-space:nowrap;}' +
+      '#partnerHome .chip.ok{background:#E3F1E4;color:#2E6B34;} #partnerHome .chip.wait{background:#FFF1D6;color:#8A5A00;}' +
+      '#partnerHome input{width:100%;box-sizing:border-box;height:46px;margin:0 0 8px;padding:0 12px;border:1px solid #E2D6C8;border-radius:10px;font-size:15px;background:#fff;}' +
+      '#partnerHome button{width:100%;min-height:48px;margin:6px 0 0;border-radius:12px;border:1px solid #302D29;background:#fff;color:#302D29;font-size:15px;font-weight:600;text-align:left;padding:0 14px;display:flex;align-items:center;gap:10px;}' +
+      '#partnerHome button .ic{font-size:20px;width:26px;text-align:center;} #partnerHome button .tx{flex:1;} #partnerHome button .ar{color:#B5A89A;}' +
+      '#partnerHome button.pri{background:#302D29;color:#fff;justify-content:center;text-align:center;}' +
+      '#partnerHome button.big{min-height:64px;background:#302D29;color:#fff;border-color:#302D29;font-size:16px;}' +
+      '#partnerHome button.big .ar{color:#C9BBAA;} #partnerHome button.ghost{border-color:#E2D6C8;color:#6E645B;font-weight:500;}' +
+      '#partnerHome button:disabled{opacity:.45;}' +
+      '#partnerHome .err{color:#B3261E;font-size:13px;min-height:18px;}' +
+      '#partnerHome .sec{margin:18px 2px 6px;font-size:12px;font-weight:700;color:#9A8C7E;letter-spacing:.04em;}' +
+      '#partnerHome .foot{margin-top:18px;font-size:12px;color:#9A8C7E;text-align:center;}' +
+      '#partnerToast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 80px);transform:translateX(-50%);z-index:9700;max-width:86%;padding:10px 14px;border-radius:10px;background:rgba(30,25,21,.92);color:#fff;font:13px/1.4 system-ui,sans-serif;display:none;}' +
+      'header .brand-mark.partner-home-link{cursor:pointer;}' +
+      'header .brand-mark.partner-home-link::before{content:"‹ ";opacity:.6;}';
     document.head.appendChild(s);
   }
   function toast(msg) {
     var t = document.getElementById('partnerToast');
     if (!t) { t = document.createElement('div'); t.id = 'partnerToast'; document.body.appendChild(t); }
     t.textContent = msg; t.style.display = 'block';
-    clearTimeout(t._h); t._h = setTimeout(function () { t.style.display = 'none'; }, 3500);
+    clearTimeout(t._h); t._h = setTimeout(function () { t.style.display = 'none'; }, 4000);
   }
   function esc(s) { return String(s || '').replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
-  function render() {
+  var home;
+  function ensureHome() {
     css();
-    if (sheet && sheet.style.display === 'flex') drawSheet();
-  }
-  function openSheet() {
-    css();
-    if (!sheet) {
-      sheet = document.createElement('div'); sheet.id = 'partnerSheet';
-      sheet.addEventListener('click', function (e) { if (e.target === sheet) sheet.style.display = 'none'; });
-      document.body.appendChild(sheet);
+    if (!home) {
+      home = document.createElement('div'); home.id = 'partnerHome';
+      document.body.appendChild(home);
     }
-    drawSheet();
-    sheet.style.display = 'flex';
+    return home;
   }
-  function drawSheet() {
+  function homeOpen() { return !!home && !home.hidden; }
+  function showHome() { ensureHome().hidden = false; drawHome(); }
+  function hideHome() { if (home) home.hidden = true; }
+
+  function btn(id, icon, text, cls, disabled) {
+    return '<button type="button" id="' + id + '" class="' + (cls || '') + '"' + (disabled ? ' disabled' : '') + '>' +
+      '<span class="ic">' + icon + '</span><span class="tx">' + text + '</span><span class="ar">›</span></button>';
+  }
+
+  function drawHome() {
+    if (!home) return;
+    var h = '<div class="ph"><h1 class="brand">Stylepeek Partner</h1>' +
+      '<div class="sub">' + T('Today\'s Stylepeek 입점 판매자(미용실·옷가게)용 앱', 'For Today\'s Stylepeek partners — salons & shops') + '</div>';
+
     if (!state.token) {
-      sheet.innerHTML = '<div class="ps"><h3>' + T('판매자 로그인', 'Partner sign-in') + '</h3>' +
-        '<p>' + T('입점 신청 때 만든 이메일과 비밀번호로 로그인하세요. 로그인하면 예약·승인 알림을 이 폰으로 받아요.', 'Use the email and password from your partner application. You’ll get booking and approval alerts on this phone.') + '</p>' +
-        '<input id="psEmail" type="email" autocomplete="username" placeholder="' + T('이메일', 'Email') + '" value="' + esc(state.email) + '">' +
-        '<input id="psPw" type="password" autocomplete="current-password" placeholder="' + T('비밀번호', 'Password') + '">' +
-        '<div class="err" id="psErr"></div>' +
-        '<button class="pri" id="psLogin" type="button">' + T('로그인', 'Sign in') + '</button>' +
-        '<button id="psApply" type="button">' + T('아직 입점 전이에요 — 입점 신청', 'Not a partner yet — apply') + '</button></div>';
-      var go = function () {
-        var em = sheet.querySelector('#psEmail').value.trim(), pw = sheet.querySelector('#psPw').value;
-        var err = sheet.querySelector('#psErr'), btn = sheet.querySelector('#psLogin');
-        if (!em || !pw) { err.textContent = T('이메일과 비밀번호를 입력해 주세요', 'Enter your email and password'); return; }
-        btn.disabled = true; err.textContent = '';
-        login(em, pw).then(function () { toast(T('로그인했어요', 'Signed in')); }, function (e) { err.textContent = e.message; }).then(function () { btn.disabled = false; });
-      };
-      sheet.querySelector('#psLogin').addEventListener('click', go);
-      sheet.querySelector('#psPw').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.target.blur(); go(); } });
-      sheet.querySelector('#psApply').addEventListener('click', function () { openAdmin('/seller/apply'); });
+      h += '<div class="card"><h3>' + T('판매자 로그인', 'Partner sign-in') + '</h3>' +
+        '<p>' + T('입점 신청 때 만든 이메일과 비밀번호로 로그인하세요. 로그인하면 예약·판매·승인 소식을 이 휴대폰의 푸시 알림으로 받아요.', 'Use the email and password from your partner application. You’ll then get push notifications on this phone for bookings, sales and approvals.') + '</p>' +
+        '<input id="phEmail" type="email" autocomplete="username" placeholder="' + T('이메일', 'Email') + '" value="' + esc(state.email) + '">' +
+        '<input id="phPw" type="password" autocomplete="current-password" placeholder="' + T('비밀번호', 'Password') + '">' +
+        '<div class="err" id="phErr"></div>' +
+        '<button class="pri" id="phLogin" type="button">' + T('로그인', 'Sign in') + '</button></div>' +
+        '<div class="card"><h3>' + T('아직 입점 전이신가요?', 'Not a partner yet?') + '</h3>' +
+        '<p>' + T('미용실은 대표 헤어스타일을 3D로 올리고 예약을 받을 수 있고, 옷가게는 상품을 올려 손님이 3D로 입어 보게 할 수 있어요.', 'Salons can publish signature hairstyles in 3D and take bookings. Shops can list items for customers to try on in 3D.') + '</p>' +
+        btn('phApply', '📝', T('입점 신청하기', 'Apply as a partner'), 'ghost') + '</div>';
     } else {
       var pending = state.status === 'pending';
-      sheet.innerHTML = '<div class="ps"><h3>' + esc(state.email) + '</h3>' +
-        '<p>' + (pending
-          ? T('입점 심사 중이에요. 승인되면 이 폰으로 알림이 와요. 승인 뒤에 관리자 페이지를 쓸 수 있어요.', 'Your application is under review. You’ll get an alert on this phone when it’s approved.')
-          : T('예약·예약 취소·승인 알림을 이 폰으로 받고 있어요. 미용실·헤어스타일·예약은 관리자 페이지에서 관리해요.', 'Booking and approval alerts come to this phone. Manage salons, styles and bookings on the admin page.')) + '</p>' +
-        (pending ? '' : '<button class="pri" id="psAdmin" type="button">' + T('관리자 페이지 열기', 'Open admin page') + '</button>') +
-        '<div class="row"><button id="psPush" type="button">' + T('알림 다시 연결', 'Reconnect alerts') + '</button>' +
-        '<button id="psOut" type="button">' + T('로그아웃', 'Sign out') + '</button></div></div>';
-      var a = sheet.querySelector('#psAdmin'); if (a) a.addEventListener('click', function () { openAdmin('/admin'); });
-      sheet.querySelector('#psPush').addEventListener('click', function () { startPush(); toast(T('알림을 다시 연결했어요', 'Alerts reconnected')); });
-      sheet.querySelector('#psOut').addEventListener('click', function () { logout(false); sheet.style.display = 'none'; });
+      var k = state.kinds || {};
+      var both = !k.salon && !k.shop;
+      var chip = pending ? '<span class="chip wait">' + T('심사 중', 'Under review') + '</span>'
+        : state.pushOn ? '<span class="chip ok">' + T('푸시 알림 켜짐', 'Push on') + '</span>'
+        : '<span class="chip">' + T('푸시 알림 꺼짐', 'Push off') + '</span>';
+      h += '<div class="card"><div class="who"><span><small style="display:block;font-size:12px;color:#9A8C7E">' + T('로그인 계정', 'Signed in as') + '</small><b>' + esc(state.email) + '</b></span>' + chip + '</div>' +
+        '<p style="margin-top:8px">' + (pending
+          ? T('입점 심사 중이에요. 승인되면 푸시 알림으로 알려 드리고, 그때부터 관리 기능을 쓸 수 있어요.', 'Your application is under review. We’ll send a push notification when it’s approved.')
+          : T('새 예약·예약 취소·판매·승인 소식을 이 휴대폰의 푸시 알림으로 받아요.', 'You get push notifications on this phone for new bookings, cancellations, sales and approvals.')) + '</p></div>';
+
+      if (k.salon || both) {
+        h += '<div class="sec">' + T('미용실', 'SALON') + '</div>' +
+          btn('phMake', '✂️', T('새 헤어스타일 만들기', 'Create a new hairstyle'), 'big') +
+          '<p style="margin:6px 4px 4px">' + T('모델을 촬영해 3D로 만들고, 마지막 3D 화면에서 「미용실에 올리기」를 누르면 우리 미용실 스타일로 등록돼요.', 'Photograph a model, build it in 3D, then tap “Upload to salon” on the 3D screen to add it to your salon.') + '</p>' +
+          btn('phBook', '📅', T('예약 관리', 'Bookings'), '', pending) +
+          btn('phSalon', '💇', T('미용실·헤어스타일 관리', 'Salon & hairstyles'), '', pending);
+      }
+      if (k.shop || both) {
+        h += '<div class="sec">' + T('옷가게', 'SHOP') + '</div>' +
+          btn('phOrders', '🧾', T('주문·판매', 'Orders & sales'), '', pending) +
+          btn('phProducts', '👕', T('상품 관리', 'Products'), '', pending) +
+          btn('phShop', '🏬', T('매장 정보', 'Shop info'), '', pending);
+      }
+      h += '<div class="sec">' + T('공통', 'ACCOUNT') + '</div>' +
+        btn('phSettle', '💰', T('정산', 'Payouts'), '', pending) +
+        btn('phAdmin', '🗂️', T('관리자 페이지 전체', 'Full admin page'), '', pending) +
+        btn('phPush', '🔔', T('푸시 알림 다시 연결', 'Reconnect push notifications'), 'ghost') +
+        btn('phOut', '↩︎', T('로그아웃', 'Sign out'), 'ghost');
     }
+    h += '<div class="foot">' + T('관리 화면은 브라우저로 열려요. 처음 한 번은 같은 계정으로 로그인해 주세요.', 'Admin pages open in your browser. Sign in there once with the same account.') + '</div></div>';
+    home.innerHTML = h;
+    wireHome();
+  }
+
+  function on(id, fn) { var el = home.querySelector('#' + id); if (el) el.addEventListener('click', fn); }
+  function wireHome() {
+    if (!state.token) {
+      var go = function () {
+        var em = home.querySelector('#phEmail').value.trim(), pw = home.querySelector('#phPw').value;
+        var err = home.querySelector('#phErr'), b = home.querySelector('#phLogin');
+        if (!em || !pw) { err.textContent = T('이메일과 비밀번호를 입력해 주세요', 'Enter your email and password'); return; }
+        b.disabled = true; err.textContent = '';
+        login(em, pw).then(function () { toast(T('로그인했어요', 'Signed in')); }, function (e) { err.textContent = e.message; b.disabled = false; });
+      };
+      on('phLogin', go);
+      var pwEl = home.querySelector('#phPw');
+      if (pwEl) pwEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.target.blur(); go(); } });
+      on('phApply', function () { openAdmin('/seller/apply'); });
+      return;
+    }
+    on('phMake', function () {
+      hideHome();
+      toast(T('촬영 → 스타일 → 3D 순서로 만든 뒤 「미용실에 올리기」를 누르세요. 위쪽 제목을 누르면 홈으로 돌아가요.', 'Shoot → style → 3D, then tap “Upload to salon”. Tap the title at the top to return home.'));
+    });
+    on('phBook', function () { openAdmin('/admin/bookings'); });
+    on('phSalon', function () { openAdmin('/admin/salons'); });
+    on('phOrders', function () { openAdmin('/admin/orders'); });
+    on('phProducts', function () { openAdmin('/admin/products'); });
+    on('phShop', function () { openAdmin('/admin/shops'); });
+    on('phSettle', function () { openAdmin('/admin/settlements'); });
+    on('phAdmin', function () { openAdmin('/admin'); });
+    on('phPush', function () { startPush(); toast(T('알림을 다시 연결했어요', 'Alerts reconnected')); });
+    on('phOut', function () { logout(false); });
+  }
+
+  // 헤어스타일 만드는 화면 → 홈: 위쪽 「Today's Stylepeek」 글자
+  function wireBrand() {
+    var b = document.querySelector('header .brand-mark');
+    if (!b || b.dataset.partnerHome) return;
+    b.dataset.partnerHome = '1';
+    b.classList.add('partner-home-link');
+    b.setAttribute('role', 'button');
+    b.addEventListener('click', showHome);
+  }
+  // 안드로이드 뒤로 버튼 — 홈이 아니면 홈으로, 홈이면 앱 닫기
+  function wireBack() {
+    if (!P.App || PLATFORM !== 'android') return;
+    P.App.addListener('backButton', function () {
+      if (!homeOpen()) showHome();
+      else if (P.App.exitApp) P.App.exitApp();
+    });
   }
 
   /* ---------- 쇼핑몰(iframe) 연결 ---------- */
-  // 쇼핑몰 iframe 에 「판매자 앱 안」이라고 알려 줌 → 쇼핑몰의 「판매자 로그인」이 이 앱 로그인 창을 엶
-  var MK_ORIGIN = new URL(MK).origin;
+  // 쇼핑몰 iframe 에 「판매자 앱 안」이라고 알려 줌 → 쇼핑몰의 「판매자 로그인」이 이 앱 홈을 엶
   function announce(f) {
     try { if (f.contentWindow && String(f.src).indexOf(MK_ORIGIN) === 0) f.contentWindow.postMessage({ type: 'gyeol-partner-app' }, MK_ORIGIN); } catch (e) {}
   }
@@ -199,16 +290,20 @@
   window.addEventListener('message', function (e) {
     if (e.origin !== MK_ORIGIN) return;
     var d = e.data;
-    if (d && typeof d === 'object' && d.type === 'gyeol-partner-login') openSheet();
+    if (d && typeof d === 'object' && d.type === 'gyeol-partner-login') showHome();
   });
 
   /* ---------- 시작 ---------- */
   function boot() {
-    Promise.all([pget(KEY), pget(KEY_EMAIL), pget(KEY_PUSH), pget(KEY_STATUS)]).then(function (v) {
+    ensureHome();   // 손님 화면보다 먼저 덮음
+    Promise.all([pget(KEY), pget(KEY_EMAIL), pget(KEY_PUSH), pget(KEY_STATUS), pget(KEY_KINDS)]).then(function (v) {
       state.token = v[0]; state.email = v[1] || ''; state.pushToken = v[2]; state.status = v[3];
-      render();
+      try { state.kinds = v[4] ? JSON.parse(v[4]) : null; } catch (e) { state.kinds = null; }
+      showHome();
+      wireBrand(); setTimeout(wireBrand, 1500);
+      wireBack();
       watchFrames();
-      if (state.token) startPush();   // 등록 → registration 이벤트 → 서버에 다시 알림(만료면 401 → 로그아웃)
+      if (state.token) startPush();   // 등록 → registration → 서버에 다시 알림(만료면 401 → 로그아웃)
     });
   }
   if (document.body) boot(); else document.addEventListener('DOMContentLoaded', boot);
