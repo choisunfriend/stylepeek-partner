@@ -4,8 +4,8 @@
  * (2026-12-02) 판매자 첫 화면(홈) — 앱을 열면 손님 화면 대신 판매자 홈이 먼저 나옴
  *   · 로그인 전: 판매자 로그인 · 입점 신청
  *   · 로그인 후: 알림 상태 · 업종별 기능
- *       미용실 — 새 헤어스타일 만들기(촬영 → 3D → 「미용실에 올리기」) · 예약 관리 · 미용실·스타일 관리
- *       옷가게 — 주문·판매 · 상품 관리 · 정산
+ *       미용실 — 헤어스타일 등록하기(촬영 → 3D → 「미용실에 올리기」)
+ *       공통 — 관리자 페이지로 이동(앱 로그인으로 자동 로그인 · 예약·주문·상품·정산은 그 안 메뉴) · 푸시 다시 연결 · 로그아웃
  *       (업종은 로그인 때 서버가 kinds{salon,shop} 로 알려 줌 · 아직 등록한 매장이 없으면 둘 다 보여 줌)
  *   · 헤어스타일 만드는 화면에서 위쪽 「Today's Stylepeek」 글자나 안드로이드 뒤로 버튼 → 홈으로
  *   · 쇼핑몰 안 「판매자 로그인」 링크(gyeol-partner-login) → 홈으로
@@ -103,10 +103,20 @@
     if (!expired && t && state.token) api('/api/seller/push', 'DELETE', { token: t }, true).then(done, done);
     else done();
   }
-  function openAdmin(path) {
-    var url = MK + (path || '/admin') + (ko ? (path && path.indexOf('?') >= 0 ? '&' : '?') + 'lang=ko' : '');
+  // (2026-12-02) 관리자 페이지 자동 로그인 — 앱 로그인으로 1회용 입장권을 받아 브라우저로 엶(/api/seller/handoff)
+  //   입장권을 못 받으면(오프라인·만료 등) 예전처럼 관리자 주소를 그대로 엶(브라우저에서 로그인)
+  function openUrl(url) {
     if (P.Browser) P.Browser.open({ url: url });
     else window.open(url, '_blank');
+  }
+  function openAdmin(path) {
+    var next = path || '/admin';
+    var plain = MK + next + (ko ? (next.indexOf('?') >= 0 ? '&' : '?') + 'lang=ko' : '');
+    if (!state.token || next.indexOf('/admin') !== 0) { openUrl(plain); return; }
+    api('/api/seller/handoff', 'POST', { next: next }, true).then(function (r) {
+      if (r.status === 401) { logout(true); return; }
+      openUrl(r.ok && r.data && r.data.url ? r.data.url : plain);
+    }, function () { openUrl(plain); });
   }
 
   /* ---------- 화면 ---------- */
@@ -131,6 +141,7 @@
       '#partnerHome button .ic{font-size:20px;width:26px;text-align:center;} #partnerHome button .tx{flex:1;} #partnerHome button .ar{color:#B5A89A;}' +
       '#partnerHome button.pri{background:#302D29;color:#fff;justify-content:center;text-align:center;}' +
       '#partnerHome button.big{min-height:64px;background:#302D29;color:#fff;border-color:#302D29;font-size:16px;}' +
+      '#partnerHome button.pri2{border-width:2px;font-size:16px;min-height:56px;}' +
       '#partnerHome button.big .ar{color:#C9BBAA;} #partnerHome button.ghost{border-color:#E2D6C8;color:#6E645B;font-weight:500;}' +
       '#partnerHome button:disabled{opacity:.45;}' +
       '#partnerHome .err{color:#B3261E;font-size:13px;min-height:18px;}' +
@@ -194,26 +205,21 @@
           ? T('입점 심사 중이에요. 승인되면 푸시 알림으로 알려 드리고, 그때부터 관리 기능을 쓸 수 있어요.', 'Your application is under review. We’ll send a push notification when it’s approved.')
           : T('새 예약·예약 취소·판매·승인 소식을 이 휴대폰의 푸시 알림으로 받아요.', 'You get push notifications on this phone for new bookings, cancellations, sales and approvals.')) + '</p></div>';
 
+      // (2026-12-02) 단순하게 — 앱에서만 하는 일(헤어스타일 만들기) + 관리자 페이지 이동 하나로
+      //   예약·미용실·주문·상품·정산은 모두 관리자 페이지 안 메뉴라 따로 버튼을 두지 않음
       if (k.salon || both) {
         h += '<div class="sec">' + T('미용실', 'SALON') + '</div>' +
-          btn('phMake', '✂️', T('새 헤어스타일 만들기', 'Create a new hairstyle'), 'big') +
-          '<p style="margin:6px 4px 4px">' + T('모델을 촬영해 3D로 만들고, 마지막 3D 화면에서 「미용실에 올리기」를 누르면 우리 미용실 스타일로 등록돼요.', 'Photograph a model, build it in 3D, then tap “Upload to salon” on the 3D screen to add it to your salon.') + '</p>' +
-          btn('phBook', '📅', T('예약 관리', 'Bookings'), '', pending) +
-          btn('phSalon', '💇', T('미용실·헤어스타일 관리', 'Salon & hairstyles'), '', pending);
+          btn('phMake', '✂️', T('헤어스타일 등록하기', 'Add a hairstyle'), 'big') +
+          '<p style="margin:6px 4px 4px">' + T('모델을 촬영해 3D로 만들고, 마지막 3D 화면에서 「미용실에 올리기」를 누르면 우리 미용실 헤어스타일로 등록돼요.', 'Photograph a model, build it in 3D, then tap “Upload to salon” on the 3D screen to add it to your salon.') + '</p>';
       }
-      if (k.shop || both) {
-        h += '<div class="sec">' + T('옷가게', 'SHOP') + '</div>' +
-          btn('phOrders', '🧾', T('주문·판매', 'Orders & sales'), '', pending) +
-          btn('phProducts', '👕', T('상품 관리', 'Products'), '', pending) +
-          btn('phShop', '🏬', T('매장 정보', 'Shop info'), '', pending);
-      }
-      h += '<div class="sec">' + T('공통', 'ACCOUNT') + '</div>' +
-        btn('phSettle', '💰', T('정산', 'Payouts'), '', pending) +
-        btn('phAdmin', '🗂️', T('관리자 페이지 전체', 'Full admin page'), '', pending) +
+      h += '<div class="sec">' + T('공통', 'GENERAL') + '</div>' +
+        btn('phAdmin', '🗂️', T('관리자 페이지로 이동', 'Open the admin page'), 'pri2', pending) +
+        '<p style="margin:6px 4px 4px">' + T((k.salon || both ? '예약·미용실·헤어스타일' : '') + (both ? '·' : '') + (k.shop || both ? '주문·상품·매장' : '') + '·정산을 관리해요. 앱에 로그인한 계정으로 바로 들어가요.',
+          'Manage ' + (k.salon || both ? 'bookings, salon & hairstyles' : '') + (both ? ', ' : '') + (k.shop || both ? 'orders, products & shop' : '') + ' and payouts — signed in with this app account.') + '</p>' +
         btn('phPush', '🔔', T('푸시 알림 다시 연결', 'Reconnect push notifications'), 'ghost') +
         btn('phOut', '↩︎', T('로그아웃', 'Sign out'), 'ghost');
     }
-    h += '<div class="foot">' + T('관리 화면은 브라우저로 열려요. 처음 한 번은 같은 계정으로 로그인해 주세요.', 'Admin pages open in your browser. Sign in there once with the same account.') + '</div></div>';
+    h += '<div class="foot">' + T('관리자 페이지는 브라우저로 열려요.', 'The admin page opens in your browser.') + '</div></div>';
     home.innerHTML = h;
     wireHome();
   }
@@ -238,12 +244,6 @@
       hideHome();
       toast(T('촬영 → 스타일 → 3D 순서로 만든 뒤 「미용실에 올리기」를 누르세요. 위쪽 제목을 누르면 홈으로 돌아가요.', 'Shoot → style → 3D, then tap “Upload to salon”. Tap the title at the top to return home.'));
     });
-    on('phBook', function () { openAdmin('/admin/bookings'); });
-    on('phSalon', function () { openAdmin('/admin/salons'); });
-    on('phOrders', function () { openAdmin('/admin/orders'); });
-    on('phProducts', function () { openAdmin('/admin/products'); });
-    on('phShop', function () { openAdmin('/admin/shops'); });
-    on('phSettle', function () { openAdmin('/admin/settlements'); });
     on('phAdmin', function () { openAdmin('/admin'); });
     on('phPush', function () { startPush(); toast(T('알림을 다시 연결했어요', 'Alerts reconnected')); });
     on('phOut', function () { logout(false); });
