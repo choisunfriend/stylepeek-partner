@@ -9,6 +9,7 @@
  *       (업종은 로그인 때 서버가 kinds{salon,shop} 로 알려 줌 · 아직 등록한 매장이 없으면 둘 다 보여 줌)
  *   · 헤어스타일 만드는 화면에서 위쪽 「Today's Stylepeek」 글자나 안드로이드 뒤로 버튼 → 홈으로
  *   · 쇼핑몰 안 「판매자 로그인」 링크(gyeol-partner-login) → 홈으로
+ * (2026-12-02) 판매자 계정으로 쇼핑·예약 — 쇼핑몰 로그인 질문에 판매자 로그인으로 만든 손님 토큰으로 답함(SNS 로그인 없음)
  * (2026-12-01) 로그인하면 이 폰을 알림 받을 기기로 등록 → 입점 승인·거절, 새 예약, 예약 취소, 판매 알림
  *   서버: tryon-marketplace  POST /api/seller/login · POST/DELETE /api/seller/push
  *   토큰(30일)은 앱 저장소(Preferences)에 보관 — 15일 아래로 남으면 서버가 새 30일 토큰을 줌(자동 연장)
@@ -25,7 +26,13 @@
   var ko = (navigator.language || 'ko').toLowerCase().indexOf('ko') === 0;
   var T = function (k, e) { return ko ? k : e; };
 
-  var state = { token: null, email: '', status: null, pushToken: null, kinds: null, pushOn: false };
+  var state = { token: null, email: '', status: null, pushToken: null, kinds: null, pushOn: false, locked: false };
+  // (2026-12-02) 10분 동안 안 쓰면 잠금 — 다시 쓰려면 비밀번호를 한 번 더 입력
+  //   진짜 로그아웃(서버에서 이 폰 알림 해제)은 하지 않음 → 잠겨 있어도 예약·판매 푸시는 계속 옴
+  //   앱을 닫거나 백그라운드로 보낸 시각을 저장해 두고, 다시 열 때 10분이 지났으면 잠금
+  var IDLE_MS = 10 * 60 * 1000, KEY_SEEN = 'partner_last_active';
+  function markActive() { if (state.token && !state.locked) pset(KEY_SEEN, String(Date.now())); }
+  function idleTooLong(v) { var t = Number(v || 0); return !t || Date.now() - t > IDLE_MS; }
 
   function pget(k) { return P.Preferences ? P.Preferences.get({ key: k }).then(function (r) { return (r && r.value) || null; }) : Promise.resolve(null); }
   function pset(k, v) { return P.Preferences ? (v ? P.Preferences.set({ key: k, value: v }) : P.Preferences.remove({ key: k })) : Promise.resolve(); }
@@ -87,16 +94,16 @@
   function login(email, password) {
     return api('/api/seller/login', 'POST', { email: email, password: password }, false).then(function (r) {
       if (!r.ok || !r.data.success || !r.data.token) throw new Error(r.data.error || T('로그인하지 못했어요', "Couldn't sign in"));
-      state.token = r.data.token; state.email = email; state.status = r.data.status || 'active';
+      state.token = r.data.token; state.email = email; state.status = r.data.status || 'active'; state.locked = false;
       state.kinds = r.data.kinds || null;
       return Promise.all([pset(KEY, state.token), pset(KEY_EMAIL, email), pset(KEY_STATUS, state.status), pset(KEY_KINDS, state.kinds ? JSON.stringify(state.kinds) : null)]);
-    }).then(function () { startPush(); drawHome(); });
+    }).then(function () { markActive(); startPush(); drawHome(); });
   }
   function logout(expired) {
     var t = state.pushToken;
     var done = function () {
-      state.token = null; state.status = null; state.kinds = null; state.pushOn = false;
-      pset(KEY, null); pset(KEY_STATUS, null); pset(KEY_KINDS, null);
+      state.token = null; state.status = null; state.kinds = null; state.pushOn = false; state.locked = false;
+      pset(KEY_SEEN, null); pset(KEY, null); pset('partner_customer_token', null); pset(KEY_STATUS, null); pset(KEY_KINDS, null);
       showHome();
       if (expired) toast(T('로그인이 만료되었어요. 다시 로그인해 주세요.', 'Your sign-in expired. Please sign in again.'));
     };
@@ -110,6 +117,7 @@
     else window.open(url, '_blank');
   }
   function openAdmin(path) {
+    if (state.locked) { showHome(); toast(T('잠금을 먼저 풀어 주세요', 'Unlock first')); return; }   // 잠겨 있으면 자동 로그인 안 함(알림을 눌러도)
     var next = path || '/admin';
     var plain = MK + next + (ko ? (next.indexOf('?') >= 0 ? '&' : '?') + 'lang=ko' : '');
     if (!state.token || next.indexOf('/admin') !== 0) { openUrl(plain); return; }
@@ -183,16 +191,19 @@
     var h = '<div class="ph"><h1 class="brand">Stylepeek Partner</h1>' +
       '<div class="sub">' + T('Today\'s Stylepeek 입점 판매자(미용실·옷가게)용 앱', 'For Today\'s Stylepeek partners — salons & shops') + '</div>';
 
-    if (!state.token) {
-      h += '<div class="card"><h3>' + T('판매자 로그인', 'Partner sign-in') + '</h3>' +
-        '<p>' + T('입점 신청 때 만든 이메일과 비밀번호로 로그인하세요. 로그인하면 예약·판매·승인 소식을 이 휴대폰의 푸시 알림으로 받아요.', 'Use the email and password from your partner application. You’ll then get push notifications on this phone for bookings, sales and approvals.') + '</p>' +
+    if (!state.token || state.locked) {
+      h += '<div class="card"><h3>' + (state.locked ? T('다시 로그인해 주세요', 'Please sign in again') : T('판매자 로그인', 'Partner sign-in')) + '</h3>' +
+        (state.locked ? '<p>' + T('10분 넘게 쓰지 않아 잠겼어요. 잠겨 있는 동안에도 푸시 알림은 계속 와요.', 'Locked after 10 minutes of inactivity. Push notifications keep coming while locked.') + '</p>' : '') +
+        '<p' + (state.locked ? ' hidden' : '') + '>' + T('입점 신청 때 만든 이메일과 비밀번호로 로그인하세요. 로그인하면 예약·판매·승인 소식을 이 휴대폰의 푸시 알림으로 받아요.', 'Use the email and password from your partner application. You’ll then get push notifications on this phone for bookings, sales and approvals.') + '</p>' +
         '<input id="phEmail" type="email" autocomplete="username" placeholder="' + T('이메일', 'Email') + '" value="' + esc(state.email) + '">' +
         '<input id="phPw" type="password" autocomplete="current-password" placeholder="' + T('비밀번호', 'Password') + '">' +
         '<div class="err" id="phErr"></div>' +
-        '<button class="pri" id="phLogin" type="button">' + T('로그인', 'Sign in') + '</button></div>' +
+        '<button class="pri" id="phLogin" type="button">' + T('로그인', 'Sign in') + '</button>' +
+        (state.locked ? '<button class="ghost" id="phOut2" type="button" style="justify-content:center">' + T('다른 계정으로 로그인(로그아웃)', 'Use another account (sign out)') + '</button>' : '') + '</div>' +
+        (state.locked ? '' :
         '<div class="card"><h3>' + T('아직 입점 전이신가요?', 'Not a partner yet?') + '</h3>' +
         '<p>' + T('미용실은 대표 헤어스타일을 3D로 올리고 예약을 받을 수 있고, 옷가게는 상품을 올려 손님이 3D로 입어 보게 할 수 있어요.', 'Salons can publish signature hairstyles in 3D and take bookings. Shops can list items for customers to try on in 3D.') + '</p>' +
-        btn('phApply', '📝', T('입점 신청하기', 'Apply as a partner'), 'ghost') + '</div>';
+        btn('phApply', '📝', T('입점 신청하기', 'Apply as a partner'), 'ghost') + '</div>');
     } else {
       var pending = state.status === 'pending';
       var k = state.kinds || {};
@@ -226,7 +237,8 @@
 
   function on(id, fn) { var el = home.querySelector('#' + id); if (el) el.addEventListener('click', fn); }
   function wireHome() {
-    if (!state.token) {
+    if (!state.token || state.locked) {
+      on('phOut2', function () { logout(false); });
       var go = function () {
         var em = home.querySelector('#phEmail').value.trim(), pw = home.querySelector('#phPw').value;
         var err = home.querySelector('#phErr'), b = home.querySelector('#phLogin');
@@ -258,6 +270,23 @@
     b.setAttribute('role', 'button');
     b.addEventListener('click', showHome);
   }
+  // 쓰는 중이면 1분마다 「마지막 사용」 갱신 · 백그라운드로 갈 때 저장 · 돌아왔을 때 10분 지났으면 잠금
+  function wireIdle() {
+    ['pointerdown', 'keydown'].forEach(function (ev) {
+      document.addEventListener(ev, function () {
+        var n = Date.now(); if (n - (wireIdle._t || 0) > 60000) { wireIdle._t = n; markActive(); }
+      }, true);
+    });
+    if (!P.App) return;
+    P.App.addListener('appStateChange', function (st) {
+      if (!state.token) return;
+      if (!st.isActive) { markActive(); return; }
+      pget(KEY_SEEN).then(function (seen) {
+        if (!state.locked && idleTooLong(seen)) { state.locked = true; showHome(); }
+        else markActive();
+      });
+    });
+  }
   // 안드로이드 뒤로 버튼 — 홈이 아니면 홈으로, 홈이면 앱 닫기
   function wireBack() {
     if (!P.App || PLATFORM !== 'android') return;
@@ -287,10 +316,49 @@
     scan();
     new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
   }
+  // (2026-12-02) 판매자 계정으로 쇼핑·예약 — 쇼핑몰이 「로그인돼 있나?」(gyeol-auth-get)·로그인 버튼(gyeol-login)을 보내면
+  //   판매자 로그인으로 받은 손님 토큰(/api/seller/customer-session · 판매자 한 명당 손님 계정 하나)으로 답함 → SNS 로그인 없음
+  //   잠겨 있거나 판매자 로그인 전이면 토큰을 주지 않음(로그인 버튼이면 판매자 홈을 띄움)
+  var KEY_CTOKEN = 'partner_customer_token', CTOKEN_RE = /^gy_[0-9a-f]{64}$/, shopLoggedOut = false;
+  function customerToken() {
+    if (!state.token || state.locked || shopLoggedOut) return Promise.resolve(null);
+    return pget(KEY_CTOKEN).then(function (t) {
+      if (t && CTOKEN_RE.test(t)) return t;
+      return api('/api/seller/customer-session', 'POST', { platform: PLATFORM }, true).then(function (r) {
+        if (r.status === 401) { logout(true); return null; }
+        var tk = r.ok && r.data && CTOKEN_RE.test(r.data.token || '') ? r.data.token : null;
+        if (tk) pset(KEY_CTOKEN, tk);
+        return tk;
+      }, function () { return null; });
+    });
+  }
+  function replyShop(src, msg) { try { src.postMessage(msg, MK_ORIGIN); } catch (e) {} }
   window.addEventListener('message', function (e) {
     if (e.origin !== MK_ORIGIN) return;
     var d = e.data;
-    if (d && typeof d === 'object' && d.type === 'gyeol-partner-login') showHome();
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'gyeol-partner-login') { showHome(); return; }
+    if (d.type === 'gyeol-auth-get') {
+      customerToken().then(function (t) { replyShop(e.source, { type: 'gyeol-auth', token: t }); });
+      return;
+    }
+    if (d.type === 'gyeol-login') {
+      shopLoggedOut = false;
+      if (!state.token || state.locked) {
+        replyShop(e.source, { type: 'gyeol-login-error', error: T('판매자 로그인 후 이용해 주세요', 'Please sign in as a partner first') });
+        showHome();
+        return;
+      }
+      customerToken().then(function (t) {
+        if (t) { replyShop(e.source, { type: 'gyeol-auth', token: t }); toast(T('판매자 계정으로 로그인했어요', 'Signed in with your partner account')); }
+        else replyShop(e.source, { type: 'gyeol-login-error', error: T('로그인하지 못했어요. 잠시 뒤 다시 시도해 주세요', "Couldn't sign in. Please try again.") });
+      });
+      return;
+    }
+    if (d.type === 'gyeol-logout') {   // 쇼핑몰에서 로그아웃·탈퇴 → 이 앱의 손님 토큰을 버림(다음 로그인 버튼 때 다시 받음)
+      shopLoggedOut = true;
+      pset(KEY_CTOKEN, null);
+    }
   });
 
   /* ---------- 시작 ---------- */
@@ -299,9 +367,15 @@
     Promise.all([pget(KEY), pget(KEY_EMAIL), pget(KEY_PUSH), pget(KEY_STATUS), pget(KEY_KINDS)]).then(function (v) {
       state.token = v[0]; state.email = v[1] || ''; state.pushToken = v[2]; state.status = v[3];
       try { state.kinds = v[4] ? JSON.parse(v[4]) : null; } catch (e) { state.kinds = null; }
+      return pget(KEY_SEEN).then(function (seen) {
+        if (state.token && idleTooLong(seen)) state.locked = true;
+      });
+    }).then(function () {
       showHome();
       wireBrand(); setTimeout(wireBrand, 1500);
       wireBack();
+      wireIdle();
+      markActive();
       watchFrames();
       if (state.token) startPush();   // 등록 → registration → 서버에 다시 알림(만료면 401 → 로그아웃)
     });
