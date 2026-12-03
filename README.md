@@ -14,7 +14,7 @@
 
 ## iOS (App Store) — 처음 한 번
 1. **Apple Developer** (developer.apple.com, 연 $99)
-   - Certificates, Identifiers & Profiles → Identifiers → `+` → App IDs → 번들 ID `com.ylcompany.stylepeek.partner`, **Push Notifications** 체크
+   - Certificates, Identifiers & Profiles → Identifiers → `+` → App IDs → 번들 ID `com.ylcompany.stylepeek-partner`, **Push Notifications** 체크
    - Keys → `+` → **Apple Push Notifications service (APNs)** 체크 → `.p8` 파일 받기(한 번만 받을 수 있음 · 따로 보관) · Key ID 메모
 2. **App Store Connect** (appstoreconnect.apple.com)
    - 나의 앱 → `+` 신규 앱 → iOS · 이름 Stylepeek Partner · 번들 ID 위와 같게 · SKU 아무거나(예: stylepeek-partner)
@@ -23,13 +23,14 @@
 3. **Codemagic** → Team settings → Integrations → Developer Portal → 위 API 키 연결, 이름 `stylepeek_asc`
    (인증서·프로비저닝 프로파일은 빌드할 때 Codemagic 이 자동으로 만듦)
 4. **Firebase** 콘솔(안드로이드와 같은 프로젝트)
-   - 앱 추가 → iOS → 번들 ID `com.ylcompany.stylepeek.partner` → `GoogleService-Info.plist` 받아서 이 저장소 `ios/App/App/GoogleService-Info.plist` 로 올리기
+   - 앱 추가 → iOS → 번들 ID `com.ylcompany.stylepeek-partner` → `GoogleService-Info.plist` 받아서 이 저장소 `ios/App/App/GoogleService-Info.plist` 로 올리기
    - 프로젝트 설정 → 클라우드 메시징 → Apple 앱 구성 → APNs 인증 키에 1번의 `.p8` · Key ID · Team ID 올리기
    ⚠ 이게 없으면 iOS 로 푸시가 안 옴(서버는 안드로이드와 똑같이 FCM 으로 보냄 → iOS 는 앱이 FCM 토큰을 받아 서버에 등록)
 5. Codemagic → Start new build → **Stylepeek Partner iOS** → 끝나면 TestFlight 에 올라감
 6. App Store Connect → 앱 → 스크린샷(6.9"/6.5" iPhone)·설명·개인정보 처리방침 URL·**심사용 판매자 데모 계정**(이메일·비밀번호) 입력 → 빌드 선택 → 심사 제출
 
 ### iOS 참고
+- iOS 번들 ID는 `com.ylcompany.stylepeek-partner`(하이픈) · 안드로이드 패키지명은 `com.ylcompany.stylepeek.partner`(점) — 서로 다름
 - 프로젝트: `ios/App/App.xcodeproj` (Capacitor 7 · Swift Package Manager · CocoaPods 없음) · Firebase Messaging 은 SPM 으로 받음
 - Mac 에서 직접 열 때: `npm ci && npm run sync:ios` 후 `npx cap open ios`
 - 카메라·사진 권한 문구: `ios/App/App/Info.plist` · 푸시 권한: `ios/App/App/App.entitlements`

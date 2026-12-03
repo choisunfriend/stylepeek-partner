@@ -43,7 +43,7 @@ workflows:
   # ------------------------------------------------------------------
   # iOS — App Store Connect(TestFlight) 업로드
   # 준비(한 번):
-  #  1) Apple Developer → Identifiers → App ID 'com.ylcompany.stylepeek.partner' 만들기(Push Notifications 켜기)
+  #  1) Apple Developer → Identifiers → App ID 'com.ylcompany.stylepeek-partner' 만들기(Push Notifications 켜기)
   #  2) App Store Connect → 앱 추가(번들 ID 위와 같게) — 'Stylepeek Partner'
   #  3) App Store Connect → 사용자 및 액세스 → 통합 → API 키(App Manager 권한) 만들기
   #     → Codemagic → Team settings → Integrations → Developer Portal 에 연결, 이름을 'stylepeek_asc' 로
@@ -63,12 +63,12 @@ workflows:
       xcode: latest
       ios_signing:
         distribution_type: app_store
-        bundle_identifier: com.ylcompany.stylepeek.partner
+        bundle_identifier: com.ylcompany.stylepeek-partner
       vars:
         WEB_REPO: https://github.com/choisunfriend/haircut-helper-360shot.git
         XCODE_PROJECT: ios/App/App.xcodeproj
         XCODE_SCHEME: App
-        BUNDLE_ID: com.ylcompany.stylepeek.partner
+        BUNDLE_ID: com.ylcompany.stylepeek-partner
         # App Store Connect → 앱 → 앱 정보 → 'Apple ID'(숫자 10자리) — 앱을 만든 뒤 여기에 넣기
         APP_STORE_APPLE_ID: "0000000000"
     triggering:
