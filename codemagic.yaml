@@ -70,7 +70,7 @@ workflows:
         XCODE_SCHEME: App
         BUNDLE_ID: com.ylcompany.stylepeek-partner
         # App Store Connect → 앱 → 앱 정보 → 'Apple ID'(숫자 10자리) — 앱을 만든 뒤 여기에 넣기
-        APP_STORE_APPLE_ID: "0000000000"
+        APP_STORE_APPLE_ID: "6842325907"
     triggering:
       events: []        # 수동 실행
     scripts:
