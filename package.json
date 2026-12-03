@@ -2,16 +2,19 @@
   "name": "stylepeek-partner-app",
   "version": "1.0.0",
   "private": true,
-  "description": "Stylepeek Partner — 판매자·미용실용 앱(안드로이드 APK). 웹 화면은 haircut-helper-360shot 을 빌드 때 가져와 넣음",
+  "description": "Stylepeek Partner — 판매자·미용실용 앱(안드로이드 APK · iOS App Store). 웹 화면은 haircut-helper-360shot 을 빌드 때 가져와 넣음",
   "scripts": {
     "prepare-www": "node scripts/prepare-www.mjs",
-    "sync": "npm run prepare-www && npx cap sync android"
+    "sync": "npm run prepare-www && npx cap sync android && npx cap sync ios",
+    "sync:android": "npm run prepare-www && npx cap sync android",
+    "sync:ios": "npm run prepare-www && npx cap sync ios"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",
     "@capacitor/app": "^7.1.2",
     "@capacitor/browser": "^7.0.5",
     "@capacitor/core": "^7.6.10",
+    "@capacitor/ios": "^7.6.11",
     "@capacitor/preferences": "^7.0.4",
     "@capacitor/push-notifications": "^7.0.7"
   },
