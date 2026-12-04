@@ -23,7 +23,14 @@
   var MK_ORIGIN = new URL(MK).origin;
   var KEY = 'partner_token', KEY_EMAIL = 'partner_email', KEY_PUSH = 'partner_push_token', KEY_STATUS = 'partner_status', KEY_KINDS = 'partner_kinds';
   var PLATFORM = (C.getPlatform && C.getPlatform()) || 'android';
-  var ko = (navigator.language || 'ko').toLowerCase().indexOf('ko') === 0;
+  // (2026-12-04) 언어 — 앱 화면(360shot)의 언어 설정(localStorage 'gyeol.lang')을 먼저 따르고, 없으면 기기 언어
+  //   예전엔 기기 언어만 봐서, 기기가 한국어면 앱에서 English 로 바꿔도 판매자 화면·관리자 페이지가 한국어로 떴음
+  function detectKo() {
+    try { var v = localStorage.getItem('gyeol.lang'); if (v === 'ko' || v === 'en') return v === 'ko'; } catch (e) {}
+    try { if (typeof uiLang !== 'undefined' && (uiLang === 'ko' || uiLang === 'en')) return uiLang === 'ko'; } catch (e) {}
+    return (navigator.language || 'ko').toLowerCase().indexOf('ko') === 0;
+  }
+  var ko = detectKo();
   var T = function (k, e) { return ko ? k : e; };
 
   var state = { token: null, email: '', status: null, pushToken: null, kinds: null, pushOn: false, locked: false };
@@ -39,6 +46,7 @@
   function pset(k, v) { return P.Preferences ? (v ? P.Preferences.set({ key: k, value: v }) : P.Preferences.remove({ key: k })) : Promise.resolve(); }
 
   function api(path, method, body, auth) {
+    ko = detectKo();
     var h = { 'Content-Type': 'application/json', 'X-Gyeol-Lang': ko ? 'ko' : 'en' };
     if (auth && state.token) h.Authorization = 'Bearer ' + state.token;
     return fetch(MK + path, { method: method, headers: h, body: body ? JSON.stringify(body) : undefined })
@@ -138,8 +146,11 @@
   }
   function openAdmin(path) {
     if (state.locked) { showHome(); toast(T('잠금을 먼저 풀어 주세요', 'Unlock first')); return; }   // 잠겨 있으면 자동 로그인 안 함(알림을 눌러도)
+    ko = detectKo();
     var next = path || '/admin';
-    var plain = MK + next + (ko ? (next.indexOf('?') >= 0 ? '&' : '?') + 'lang=ko' : '');
+    // 언어를 항상 넘김(lang=ko / lang=en) — 안 넘기면 관리자 페이지가 브라우저(기기) 언어를 따라감
+    if (!/[?&]lang=/.test(next)) next += (next.indexOf('?') >= 0 ? '&' : '?') + 'lang=' + (ko ? 'ko' : 'en');
+    var plain = MK + next;
     if (!state.token || next.indexOf('/admin') !== 0) { openUrl(plain); return; }
     api('/api/seller/handoff', 'POST', { next: next }, true).then(function (r) {
       if (r.status === 401) { logout(true); return; }
@@ -207,6 +218,7 @@
   }
 
   function drawHome() {
+    ko = detectKo();
     if (!home) return;
     var h = '<div class="ph"><h1 class="brand">Stylepeek Partner</h1>' +
       '<div class="sub">' + T('Today\'s Stylepeek 입점 판매자(미용실·옷가게)용 앱', 'For Today\'s Stylepeek partners — salons & shops') + '</div>';
