@@ -260,7 +260,16 @@
         '<p style="margin:6px 4px 4px">' + T((k.salon || both ? '예약·미용실·헤어스타일' : '') + (both ? '·' : '') + (k.shop || both ? '주문·상품·매장' : '') + '·정산을 관리해요. 앱에 로그인한 계정으로 바로 들어가요.',
           'Manage ' + (k.salon || both ? 'bookings, salon & hairstyles' : '') + (both ? ', ' : '') + (k.shop || both ? 'orders, products & shop' : '') + ' and payouts — signed in with this app account.') + '</p>' +
         btn('phPush', '🔔', T('푸시 알림 다시 연결', 'Reconnect push notifications'), 'ghost') +
-        btn('phOut', '↩︎', T('로그아웃', 'Sign out'), 'ghost');
+        btn('phOut', '↩︎', T('로그아웃', 'Sign out'), 'ghost') +
+        // (2026-12-08) 계정 탈퇴 — 앱스토어 5.1.1(v) · 심사 중이어도 됨 · 서버 DELETE /api/seller/account
+        '<button class="ghost" id="phDelOpen" type="button" style="justify-content:center;color:#B4442F">' + T('계정 탈퇴', 'Delete account') + '</button>' +
+        '<div class="card" id="phDelBox" hidden><h3>' + T('계정 탈퇴', 'Delete account') + '</h3>' +
+        '<p>' + T('대표 계정이면 입점이 해지되고, 미용실·헤어스타일·매장·상품이 지도와 쇼핑몰에서 내려가요. 앞으로의 예약은 취소되고, 이 입점사의 모든 로그인 계정이 지워져요. 되돌릴 수 없어요. 판매·정산 기록은 법에 따라 정해진 기간 동안 보관돼요. 직원 계정이면 이 계정만 지워져요.',
+          'If this is the owner account, your partnership ends: your salon, hairstyles, shop and products are removed from the map and shop, upcoming bookings are cancelled, and every sign-in for this partner is deleted. This can’t be undone. Sales and payout records are kept for the period required by law. A staff account deletes only that account.') + '</p>' +
+        '<input id="phDelPw" type="password" autocomplete="current-password" placeholder="' + T('비밀번호 다시 입력', 'Re-enter your password') + '">' +
+        '<div class="err" id="phDelErr"></div>' +
+        '<button class="pri" id="phDelGo" type="button" style="background:#B4442F">' + T('탈퇴하기', 'Delete my account') + '</button>' +
+        '<button class="ghost" id="phDelCancel" type="button" style="justify-content:center">' + T('취소', 'Cancel') + '</button></div>';
     }
     h += '<div class="foot">' + T('관리자 페이지는 브라우저로 열려요.', 'The admin page opens in your browser.') + '</div></div>';
     home.innerHTML = h;
@@ -291,6 +300,21 @@
     on('phAdmin', function () { openAdmin('/admin'); });
     on('phPush', function () { startPush(); toast(T('알림을 다시 연결했어요', 'Alerts reconnected')); });
     on('phOut', function () { logout(false); });
+    var delBox = home.querySelector('#phDelBox');
+    on('phDelOpen', function () { delBox.hidden = false; delBox.scrollIntoView({ block: 'center', behavior: 'smooth' }); });
+    on('phDelCancel', function () { delBox.hidden = true; });
+    on('phDelGo', function () {
+      var pw = home.querySelector('#phDelPw').value, err = home.querySelector('#phDelErr'), b = home.querySelector('#phDelGo');
+      if (!pw) { err.textContent = T('비밀번호를 입력해 주세요', 'Enter your password'); return; }
+      if (!window.confirm(T('정말 탈퇴할까요? 되돌릴 수 없어요.', 'Delete your account? This can’t be undone.'))) return;
+      b.disabled = true; err.textContent = '';
+      api('/api/seller/account', 'DELETE', { password: pw, confirm: 'DELETE' }, true).then(function (r) {
+        if (!r.ok || !r.data.success) { err.textContent = (r.data && r.data.error) || T('탈퇴하지 못했어요', "Couldn't delete the account"); b.disabled = false; return; }
+        state.email = ''; pset(KEY_EMAIL, null);
+        logout(true);   // 서버에서 기기·계정이 이미 지워져서 푸시 해제 요청은 보내지 않음
+        toast(T('탈퇴했어요. 그동안 이용해 주셔서 감사합니다.', 'Your account has been deleted. Thank you for being with us.'));
+      }, function () { err.textContent = T('인터넷 연결을 확인해 주세요', 'Check your internet connection'); b.disabled = false; });
+    });
   }
 
   // 헤어스타일 만드는 화면 → 홈: 위쪽 「Today's Stylepeek」 글자
