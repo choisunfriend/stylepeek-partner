@@ -112,3 +112,105 @@ workflows:
         auth: integration
         submit_to_testflight: true
         submit_to_app_store: false   # 심사 제출은 App Store Connect 에서 직접(스크린샷·설명 확인 후)
+
+  # ==================================================================
+  # (2026-12-08) 같은 Partner 앱을 haircut-helper-360shot2 화면으로 — 앱 ID·이름·서명·푸시·업로드는 위와 똑같음
+  #   (폰·TestFlight 에서는 같은 Stylepeek Partner 앱의 새 버전으로 덮어 설치됨)
+  # 실행: Start new build → "Stylepeek Partner APK (360shot2)" / "Stylepeek Partner iOS (360shot2)"
+  # ==================================================================
+  partner-apk-360shot2:
+    name: Stylepeek Partner APK (360shot2)
+    instance_type: linux_x2
+    max_build_duration: 45
+    environment:
+      node: 20
+      java: 21
+      android_signing:
+        - stylepeek_partner_keystore
+      vars:
+        WEB_REPO: https://github.com/choisunfriend/haircut-helper-360shot2.git
+    triggering:
+      events: []        # 수동 실행
+    scripts:
+      - name: 360shot2 가져오기
+        script: git clone --depth 1 "$WEB_REPO" ../haircut-helper-360shot2
+      - name: 패키지 설치
+        script: npm ci
+      - name: www 만들기
+        script: node scripts/prepare-www.mjs ../haircut-helper-360shot2
+      - name: google-services.json 확인
+        script: |
+          if [ ! -s android/app/google-services.json ]; then
+            echo "⚠ android/app/google-services.json 이 없음 — 푸시 알림 없이 빌드됩니다"
+          fi
+      - name: Capacitor 동기화
+        script: npx cap sync android
+      - name: APK 빌드
+        script: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease
+          ls -la app/build/outputs/apk/release/
+    artifacts:
+      - android/app/build/outputs/apk/release/*.apk
+
+  partner-ios-360shot2:
+    name: Stylepeek Partner iOS (360shot2)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: stylepeek_asc
+    environment:
+      node: 20
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.ylcompany.stylepeek-partner
+      vars:
+        WEB_REPO: https://github.com/choisunfriend/haircut-helper-360shot2.git
+        XCODE_PROJECT: ios/App/App.xcodeproj
+        XCODE_SCHEME: App
+        BUNDLE_ID: com.ylcompany.stylepeek-partner
+        # App Store Connect → 앱 → 앱 정보 → 'Apple ID'(숫자 10자리) — 앱을 만든 뒤 여기에 넣기
+        APP_STORE_APPLE_ID: "6842325907"
+    triggering:
+      events: []        # 수동 실행
+    scripts:
+      - name: 360shot2 가져오기
+        script: git clone --depth 1 "$WEB_REPO" ../haircut-helper-360shot2
+      - name: 패키지 설치
+        script: npm ci
+      - name: www 만들기
+        script: node scripts/prepare-www.mjs ../haircut-helper-360shot2
+      - name: GoogleService-Info.plist 확인
+        script: |
+          if [ ! -s ios/App/App/GoogleService-Info.plist ]; then
+            echo "❌ ios/App/App/GoogleService-Info.plist 가 없음 — Firebase 콘솔에서 iOS 앱을 추가하고 받은 파일을 올려 주세요"
+            exit 1
+          fi
+      - name: Capacitor 동기화
+        script: npx cap sync ios
+      - name: 서명 설정
+        script: xcode-project use-profiles
+      - name: 빌드 번호 올리기
+        script: |
+          # TestFlight 에 올라간 마지막 빌드 번호 + 1 (처음이면 1)
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" 2>/dev/null || echo 0)
+          NEXT=$((LATEST + 1))
+          # Apple ID 를 아직 안 넣었으면 Codemagic 빌드 번호를 씀(항상 커짐)
+          if [ "$NEXT" -le "${BUILD_NUMBER:-0}" ]; then NEXT=$BUILD_NUMBER; fi
+          echo "빌드 번호: $NEXT"
+          cd ios/App && agvtool new-version -all "$NEXT"
+      - name: IPA 빌드
+        script: |
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        submit_to_app_store: false   # 심사 제출은 App Store Connect 에서 직접(스크린샷·설명 확인 후)
