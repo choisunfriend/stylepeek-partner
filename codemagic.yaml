@@ -6,7 +6,7 @@
 workflows:
   partner-apk:
     name: Stylepeek Partner APK
-    instance_type: linux_x2
+    instance_type: mac_mini_m2   # (2026-12-13) 개인 계정 무료 500분은 macOS M2에만 — linux_x2는 유료
     max_build_duration: 45
     environment:
       node: 20
@@ -120,7 +120,7 @@ workflows:
   # ==================================================================
   partner-apk-360shot2:
     name: Stylepeek Partner APK (360shot2)
-    instance_type: linux_x2
+    instance_type: mac_mini_m2   # (2026-12-13) 개인 계정 무료 500분은 macOS M2에만 — linux_x2는 유료
     max_build_duration: 45
     environment:
       node: 20
