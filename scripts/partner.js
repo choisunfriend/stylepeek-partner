@@ -183,6 +183,8 @@
       '#partnerHome button.pri2{border-width:2px;font-size:16px;min-height:56px;}' +
       '#partnerHome button.big .ar{color:#C9BBAA;} #partnerHome button.ghost{border-color:#E2D6C8;color:#6E645B;font-weight:500;}' +
       '#partnerHome button:disabled{opacity:.45;}' +
+      '#partnerHome .row2{display:flex;gap:8px;} #partnerHome .row2 button{flex:1;min-width:0;padding:0 10px;}' +
+      '#partnerHome .row2 button .ar{display:none;}' +
       '#partnerHome .err{color:#B3261E;font-size:13px;min-height:18px;}' +
       '#partnerHome .sec{margin:18px 2px 6px;font-size:12px;font-weight:700;color:#9A8C7E;letter-spacing:.04em;}' +
       '#partnerHome .foot{margin-top:18px;font-size:12px;color:#9A8C7E;text-align:center;}' +
@@ -235,7 +237,10 @@
         (state.locked ? '' :
         '<div class="card"><h3>' + T('아직 입점 전이신가요?', 'Not a partner yet?') + '</h3>' +
         '<p>' + T('미용실은 대표 헤어스타일을 3D로 올리고 예약을 받을 수 있고, 옷가게는 상품을 올려 손님이 3D로 입어 보게 할 수 있어요.', 'Salons can publish signature hairstyles in 3D and take bookings. Shops can list items for customers to try on in 3D.') + '</p>' +
-        btn('phApply', '📝', T('입점 신청하기', 'Apply as a partner'), 'ghost') + '</div>');
+        // (2026-12-12) 「체험하기」 — 로그인 없이 촬영 → 스타일 → 3D 흐름을 먼저 둘러봄(올리기는 로그인 뒤)
+        '<div class="row2">' + btn('phApply', '📝', T('입점 신청', 'Apply'), 'ghost') +
+        btn('phTry', '👀', T('체험하기', 'Try it'), 'ghost') + '</div>' +
+        '<p style="margin:8px 2px 0;font-size:12px">' + T('체험하기: 로그인 없이 촬영 → 스타일 → 3D 흐름을 볼 수 있어요. 「미용실에 올리기」는 입점·로그인 뒤에 돼요.', 'Try it: walk through shoot → style → 3D without signing in. “Upload to salon” needs a partner sign-in.') + '</p></div>');
     } else {
       var pending = state.status === 'pending';
       var k = state.kinds || {};
@@ -259,6 +264,8 @@
         btn('phAdmin', '🗂️', T('관리자 페이지로 이동', 'Open the admin page'), 'pri2', pending) +
         '<p style="margin:6px 4px 4px">' + T((k.salon || both ? '예약·미용실·헤어스타일' : '') + (both ? '·' : '') + (k.shop || both ? '주문·상품·매장' : '') + '·정산을 관리해요. 앱에 로그인한 계정으로 바로 들어가요.',
           'Manage ' + (k.salon || both ? 'bookings, salon & hairstyles' : '') + (both ? ', ' : '') + (k.shop || both ? 'orders, products & shop' : '') + ' and payouts — signed in with this app account.') + '</p>' +
+        // (2026-12-12) 관리자 모드 「내 계정」 — 비밀번호·개인정보 변경(/admin/account · 앱 로그인으로 자동 로그인)
+        btn('phAccount', '🔑', T('비밀번호·개인정보 변경', 'Password & personal details'), 'ghost', pending) +
         btn('phPush', '🔔', T('푸시 알림 다시 연결', 'Reconnect push notifications'), 'ghost') +
         btn('phOut', '↩︎', T('로그아웃', 'Sign out'), 'ghost') +
         // (2026-12-08) 계정 탈퇴 — 앱스토어 5.1.1(v) · 심사 중이어도 됨 · 서버 DELETE /api/seller/account
@@ -291,6 +298,10 @@
       var pwEl = home.querySelector('#phPw');
       if (pwEl) pwEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.target.blur(); go(); } });
       on('phApply', function () { openAdmin('/seller/apply'); });
+      on('phTry', function () {
+        hideHome();
+        toast(T('체험 모드예요. 촬영 → 스타일 → 3D 순서로 둘러보세요. 위쪽 제목(또는 뒤로 버튼)을 누르면 로그인 화면으로 돌아가요.', 'Trial mode. Explore shoot → style → 3D. Tap the title at the top (or Back) to return to sign-in.'));
+      });
       return;
     }
     on('phMake', function () {
@@ -298,6 +309,7 @@
       toast(T('촬영 → 스타일 → 3D 순서로 만든 뒤 「미용실에 올리기」를 누르세요. 위쪽 제목을 누르면 홈으로 돌아가요.', 'Shoot → style → 3D, then tap “Upload to salon”. Tap the title at the top to return home.'));
     });
     on('phAdmin', function () { openAdmin('/admin'); });
+    on('phAccount', function () { openAdmin('/admin/account'); });
     on('phPush', function () { startPush(); toast(T('알림을 다시 연결했어요', 'Alerts reconnected')); });
     on('phOut', function () { logout(false); });
     var delBox = home.querySelector('#phDelBox');
