@@ -129,11 +129,12 @@ workflows:
         - stylepeek_partner_keystore
       vars:
         WEB_REPO: https://github.com/choisunfriend/haircut-helper-360shot2.git
+        WEB_BRANCH: diet   # (2026-12-14) 다이어트판 — 확정되면 main 으로
     triggering:
       events: []        # 수동 실행
     scripts:
       - name: 360shot2 가져오기
-        script: git clone --depth 1 "$WEB_REPO" ../haircut-helper-360shot2
+        script: git clone --depth 1 --branch "${WEB_BRANCH:-main}" "$WEB_REPO" ../haircut-helper-360shot2
       - name: 패키지 설치
         script: npm ci
       - name: www 만들기
@@ -168,6 +169,7 @@ workflows:
         bundle_identifier: com.ylcompany.stylepeek-partner
       vars:
         WEB_REPO: https://github.com/choisunfriend/haircut-helper-360shot2.git
+        WEB_BRANCH: diet   # (2026-12-14) 다이어트판 — 확정되면 main 으로
         XCODE_PROJECT: ios/App/App.xcodeproj
         XCODE_SCHEME: App
         BUNDLE_ID: com.ylcompany.stylepeek-partner
@@ -177,7 +179,7 @@ workflows:
       events: []        # 수동 실행
     scripts:
       - name: 360shot2 가져오기
-        script: git clone --depth 1 "$WEB_REPO" ../haircut-helper-360shot2
+        script: git clone --depth 1 --branch "${WEB_BRANCH:-main}" "$WEB_REPO" ../haircut-helper-360shot2
       - name: 패키지 설치
         script: npm ci
       - name: www 만들기
