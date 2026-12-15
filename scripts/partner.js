@@ -443,8 +443,11 @@
   });
 
   /* ---------- 시작 ---------- */
+  // (2026-12-15) AI 에이전트 링크(?from=agent)로 열린 경우 — 입점주도 손님처럼 입혀 보기·결과(AR 글래스 영상) 보내기를 써야 하므로 판매자 홈으로 덮지 않음
+  var AGENT_MODE = /[?&]from=agent(&|$)/.test(location.search);
   function boot() {
     ensureHome();   // 손님 화면보다 먼저 덮음
+    if (AGENT_MODE) hideHome();
     Promise.all([pget(KEY), pget(KEY_EMAIL), pget(KEY_PUSH), pget(KEY_STATUS), pget(KEY_KINDS)]).then(function (v) {
       state.token = v[0]; state.email = v[1] || ''; state.pushToken = v[2]; state.status = v[3];
       try { state.kinds = v[4] ? JSON.parse(v[4]) : null; } catch (e) { state.kinds = null; }
@@ -456,7 +459,7 @@
         }
       });
     }).then(function () {
-      showHome();
+      if (!AGENT_MODE) showHome();
       wireBrand(); setTimeout(wireBrand, 1500);
       wireBack();
       wireIdle();

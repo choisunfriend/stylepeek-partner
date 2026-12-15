@@ -20,6 +20,9 @@ fs.copyFileSync(path.join(ROOT, 'scripts', 'partner.js'), path.join(WWW, 'partne
 const idx = path.join(WWW, 'index.html');
 let html = fs.readFileSync(idx, 'utf8');
 if (!html.includes('partner.js')) html = html.replace('</body>', '<script src="partner.js"></script>\n</body>');
+// (2026-12-15) AI 에이전트 링크로 앱이 열리면 앱 안 index.html?from=agent&… 로 넘김(360shot2 의 61·63 이 입혀 보기·AR 글래스 영상 보내기)
+fs.copyFileSync(path.join(ROOT, 'scripts', 'native-agent-link.js'), path.join(WWW, 'native-agent-link.js'));
+if (!html.includes('native-agent-link.js')) html = html.replace('</body>', '<script src="native-agent-link.js"></script>\n</body>');
 html = html.replace(/<script[^>]*goatcounter[^>]*>\s*<\/script>/g, '');   // 분석 스크립트 제거
 fs.writeFileSync(idx, html);
 log('partner.js 넣음');
