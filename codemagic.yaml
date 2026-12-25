@@ -315,3 +315,67 @@ workflows:
         auth: integration
         submit_to_testflight: true
         submit_to_app_store: false   # 심사 제출은 App Store Connect 에서 직접(스크린샷·설명 확인 후)
+
+  # ==========================================================================
+  # (2026-12-25) Google Play 제출용 AAB — Play는 새 앱을 APK가 아니라 AAB로만 받음
+  #   · 버전 코드 = 1970년부터 지난 분(分) — 워크플로를 바꿔도 늘 커짐(BUILD_NUMBER는 워크플로마다 1부터 다시 셈)
+  #   · 보이는 버전 이름은 VERSION_NAME
+  # 실행: Start new build → "Stylepeek Partner Google Play AAB (diet)" · 결과(Artifacts): stylepeek-partner-play.aab
+  # 처음 한 번은 Play Console에 직접 올림. 그다음부터 자동으로 올리려면 맨 아래 publishing 주석을 풀기
+  # ==========================================================================
+  partner-play:
+    name: Stylepeek Partner Google Play AAB (diet)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      node: 20
+      java: 21
+      android_signing:
+        - stylepeek_partner_keystore
+      # groups:
+      #   - google_play        # 변수 GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS(서비스 계정 JSON · Secret)
+      vars:
+        WEB_REPO: https://github.com/choisunfriend/haircut-helper-360shot2.git
+        WEB_BRANCH: diet
+        VERSION_NAME: "1.0.0"
+    triggering:
+      events: []        # 수동 실행
+    scripts:
+      - name: 배포 레포 가져오기
+        script: git clone --depth 1 --branch "$WEB_BRANCH" "$WEB_REPO" ../haircut-helper-360shot2
+      - name: 패키지 설치
+        script: |
+          npm config set fetch-retries 5
+          npm config set fetch-retry-mintimeout 20000
+          npm config set fetch-retry-maxtimeout 120000
+          npm config set fetch-timeout 600000
+          npm ci || (sleep 20 && npm ci)
+      - name: www 만들기(라이브러리·글꼴·모델을 앱 안으로)
+        script: node scripts/prepare-www.mjs ../haircut-helper-360shot2
+      - name: google-services.json 확인
+        script: |
+          if [ ! -s android/app/google-services.json ]; then
+            echo "❌ android/app/google-services.json 이 없음 — 푸시 알림이 안 되는 채로 스토어에 올라가지 않게 멈춤"
+            exit 1
+          fi
+      - name: Capacitor 동기화
+        script: npx cap sync android
+      - name: AAB 빌드
+        script: |
+          set -e
+          export VERSION_CODE=$(( $(date +%s) / 60 ))
+          echo "버전 이름 $VERSION_NAME · 버전 코드 $VERSION_CODE"
+          cd android
+          chmod +x gradlew
+          ./gradlew bundleRelease
+          cp app/build/outputs/bundle/release/app-release.aab ../stylepeek-partner-play.aab
+          ls -la ../stylepeek-partner-play.aab
+          # 서명이 빠지면 Play가 거절하므로 여기서 멈춤
+          jarsigner -verify ../stylepeek-partner-play.aab | grep -q "jar verified" || (echo "❌ AAB 서명이 없음 — Codemagic 키스토어 이름을 확인하세요" && exit 1)
+    artifacts:
+      - stylepeek-partner-play.aab
+    # publishing:
+    #   google_play:
+    #     credentials: $GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS
+    #     track: internal
+    #     submit_as_draft: true
