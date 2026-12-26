@@ -10,6 +10,7 @@
  *   · 헤어스타일 만드는 화면에서 위쪽 「Today's Stylepeek」 글자나 안드로이드 뒤로 버튼 → 홈으로
  *   · 쇼핑몰 안 「판매자 로그인」 링크(gyeol-partner-login) → 홈으로
  * (2026-12-02) 판매자 계정으로 쇼핑·예약 — 쇼핑몰 로그인 질문에 판매자 로그인으로 만든 손님 토큰으로 답함(SNS 로그인 없음)
+ * (2026-12-26) 비밀번호 찾기 · 거절된 신청 정보 지우기 · 체험 중 맵·쇼핑몰에서 로그인하면 보던 화면으로 돌아가고 그쪽도 바로 로그인됨
  * (2026-12-01) 로그인하면 이 폰을 알림 받을 기기로 등록 → 입점 승인·거절, 새 예약, 예약 취소, 판매 알림
  *   서버: tryon-marketplace  POST /api/seller/login · POST/DELETE /api/seller/push
  *   토큰(30일)은 앱 저장소(Preferences)에 보관 — 15일 아래로 남으면 서버가 새 30일 토큰을 줌(자동 연장)
@@ -102,11 +103,24 @@
   /* ---------- 로그인 ---------- */
   function login(email, password) {
     return api('/api/seller/login', 'POST', { email: email, password: password }, false).then(function (r) {
-      if (!r.ok || !r.data.success || !r.data.token) throw new Error(r.data.error || T('로그인하지 못했어요', "Couldn't sign in"));
+      if (!r.ok || !r.data.success || !r.data.token) {
+        var err = new Error(r.data.error || T('로그인하지 못했어요', "Couldn't sign in"));
+        if (r.status === 401) err.message = T('이메일 또는 비밀번호가 올바르지 않아요', 'Incorrect email or password');
+        if (r.data.code === 'rejected') {
+          err.rejected = true;
+          err.message = T('입점 신청이 승인되지 않았어요', 'Your partner application was not approved') + (r.data.reason ? ' — ' + r.data.reason : '');
+        }
+        throw err;
+      }
       state.token = r.data.token; state.email = email; state.status = r.data.status || 'active'; state.locked = false;
       state.kinds = r.data.kinds || null;
       return Promise.all([pset(KEY, state.token), pset(KEY_EMAIL, email), pset(KEY_STATUS, state.status), pset(KEY_KINDS, state.kinds ? JSON.stringify(state.kinds) : null)]);
-    }).then(function () { markActive(); startPush(); drawHome(); });
+    }).then(function () {
+      var back = returnToShop;
+      markActive(); startPush(); drawHome();
+      loginShopFrames();
+      if (back) { returnToShop = false; hideHome(); }   // 맵·쇼핑몰에서 로그인하러 온 것이면 보던 화면으로
+    });
   }
   function logout(expired) {
     var t = state.pushToken;
@@ -182,7 +196,7 @@
       '#partnerHome button.big{min-height:64px;background:#302D29;color:#fff;border-color:#302D29;font-size:16px;}' +
       '#partnerHome button.pri2{border-width:2px;font-size:16px;min-height:56px;}' +
       '#partnerHome button.big .ar{color:#C9BBAA;} #partnerHome button.ghost{border-color:#E2D6C8;color:#6E645B;font-weight:500;}' +
-      '#partnerHome button:disabled{opacity:.45;}' +
+      '#partnerHome button:disabled{opacity:.45;} #partnerHome button[hidden]{display:none;}' +
       '#partnerHome .row2{display:flex;gap:8px;} #partnerHome .row2 button{flex:1;min-width:0;padding:0 10px;}' +
       '#partnerHome .row2 button .ar{display:none;}' +
       '#partnerHome .err{color:#B3261E;font-size:13px;min-height:18px;}' +
@@ -211,7 +225,8 @@
     return home;
   }
   function homeOpen() { return !!home && !home.hidden; }
-  function showHome() { ensureHome().hidden = false; drawHome(); }
+  var returnToShop = false;   // (2026-12-26) 맵·쇼핑몰의 로그인 버튼으로 홈이 열렸으면 true
+  function showHome(fromShop) { returnToShop = fromShop === true; ensureHome().hidden = false; drawHome(); }
   function hideHome() { if (home) home.hidden = true; }
 
   function btn(id, icon, text, cls, disabled) {
@@ -233,6 +248,9 @@
         '<input id="phPw" type="password" autocomplete="current-password" placeholder="' + T('비밀번호', 'Password') + '">' +
         '<div class="err" id="phErr"></div>' +
         '<button class="pri" id="phLogin" type="button">' + T('로그인', 'Sign in') + '</button>' +
+        // (2026-12-26) 거절된 신청이면 나타남 — 지우면 같은 이메일로 다시 신청할 수 있음
+        '<button class="ghost" id="phErase" type="button" hidden style="justify-content:center;color:#B4442F">' + T('신청 정보 지우고 다시 신청하기', 'Erase my application and start over') + '</button>' +
+        '<button class="ghost" id="phForgot" type="button" style="justify-content:center;border-color:transparent;background:transparent">' + T('비밀번호를 잊으셨나요?', 'Forgot your password?') + '</button>' +
         (state.locked ? '<button class="ghost" id="phOut2" type="button" style="justify-content:center">' + T('다른 계정으로 로그인(로그아웃)', 'Use another account (sign out)') + '</button>' : '') + '</div>' +
         (state.locked ? '' :
         '<div class="card"><h3>' + T('아직 입점 전이신가요?', 'Not a partner yet?') + '</h3>' +
@@ -287,13 +305,30 @@
   function wireHome() {
     if (!state.token || state.locked) {
       on('phOut2', function () { logout(false); });
+      var rejected = null, eraseBtn = home.querySelector('#phErase');
       var go = function () {
         var em = home.querySelector('#phEmail').value.trim(), pw = home.querySelector('#phPw').value;
         var err = home.querySelector('#phErr'), b = home.querySelector('#phLogin');
         if (!em || !pw) { err.textContent = T('이메일과 비밀번호를 입력해 주세요', 'Enter your email and password'); return; }
         b.disabled = true; err.textContent = '';
-        login(em, pw).then(function () { toast(T('로그인했어요', 'Signed in')); }, function (e) { err.textContent = e.message; b.disabled = false; });
+        eraseBtn.hidden = true; rejected = null;
+        login(em, pw).then(function () { toast(T('로그인했어요', 'Signed in')); }, function (e) {
+          err.textContent = e.message; b.disabled = false;
+          if (e.rejected) { rejected = { email: em, password: pw, confirm: 'DELETE' }; eraseBtn.hidden = false; }
+        });
       };
+      on('phForgot', function () { openAdmin('/seller/forgot'); });
+      on('phErase', function () {
+        if (!rejected || !window.confirm(T('신청 정보와 계정을 지울까요? 되돌릴 수 없어요.', 'Erase your application and account? This can’t be undone.'))) return;
+        var err = home.querySelector('#phErr');
+        eraseBtn.disabled = true; err.textContent = '';
+        api('/api/seller/application', 'DELETE', rejected, false).then(function (r) {
+          if (!r.ok || !r.data.success) { err.textContent = r.data.error || T('지우지 못했어요', "Couldn't erase it"); eraseBtn.disabled = false; return; }
+          state.email = ''; pset(KEY_EMAIL, null);
+          drawHome();
+          toast(T('신청 정보를 지웠어요. 「입점 신청」에서 다시 신청할 수 있어요.', 'Your application was erased. Tap “Apply” to apply again.'));
+        }, function () { err.textContent = T('인터넷 연결을 확인해 주세요', 'Check your internet connection'); eraseBtn.disabled = false; });
+      });
       on('phLogin', go);
       var pwEl = home.querySelector('#phPw');
       if (pwEl) pwEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.target.blur(); go(); } });
@@ -380,6 +415,15 @@
       try { f.contentWindow.postMessage({ type: 'gyeol-auth', token: null }, MK_ORIGIN); } catch (e) {}
     }
   }
+  // (2026-12-26) 판매자 로그인 직후 — 이미 열려 있는 쇼핑몰·지도에도 손님 토큰을 보내 바로 로그인 상태로
+  function loginShopFrames() {
+    shopLoggedOut = false;
+    var fs = [].slice.call(document.getElementsByTagName('iframe')).filter(function (f) { return String(f.src).indexOf(MK_ORIGIN) === 0; });
+    if (!fs.length) return;
+    customerToken().then(function (t) {
+      if (t) fs.forEach(function (f) { if (f.contentWindow) replyShop(f.contentWindow, { type: 'gyeol-auth', token: t }); });
+    });
+  }
   function watchFrames() {
     var seen = typeof WeakSet === 'function' ? new WeakSet() : null;
     var scan = function () {
@@ -418,7 +462,7 @@
     if (!d || typeof d !== 'object') return;
     if (wireIdle.touch) wireIdle.touch();   // 쇼핑몰에서 온 메시지 = 사용 중
     if (d.type === 'gyeol-activity') return;
-    if (d.type === 'gyeol-partner-login') { showHome(); return; }
+    if (d.type === 'gyeol-partner-login') { showHome(true); return; }
     if (d.type === 'gyeol-auth-get') {
       customerToken().then(function (t) { replyShop(e.source, { type: 'gyeol-auth', token: t }); });
       return;
@@ -427,7 +471,7 @@
       shopLoggedOut = false;
       if (!state.token || state.locked) {
         replyShop(e.source, { type: 'gyeol-login-error', error: T('판매자 로그인 후 이용해 주세요', 'Please sign in as a partner first') });
-        showHome();
+        showHome(true);
         return;
       }
       customerToken().then(function (t) {
