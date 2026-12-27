@@ -337,7 +337,7 @@ workflows:
       vars:
         WEB_REPO: https://github.com/choisunfriend/haircut-helper-360shot2.git
         WEB_BRANCH: diet
-        VERSION_NAME: "1.0.0"
+        VERSION_NAME: "1.2"
     triggering:
       events: []        # 수동 실행
     scripts:
